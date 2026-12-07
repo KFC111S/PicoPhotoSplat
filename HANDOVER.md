@@ -101,3 +101,34 @@ adb logcat -d | grep -E "PhotoSplat:"
 - 空间显示内容无法截屏（screencap 失败），只能靠日志 + 人眼看
 - SDK 文档在 C:/Users/MirageLab/AppData/Local/PICO/sdk/6.1/agent-vault/spatial/
 - 评委关注：多窗口（交互15分）、空间特性运用、30分钟稳定性、GitHub 仓库+Commit ID
+
+## 九、2026-12-07 晚：本轮重要变更（覆盖前文部分描述）
+
+### 已跑通
+- 照片 → SHARP 重建 → 下载 PLY → Stage 查看，全链路真机验证通过（服务端 Tools/api_server.py，约 16s 出 1M 点）
+- 浏览器窗口可打开 PC 版 B 站并播放视频（关键：主文档请求由应用自己按桌面请求头抓取，见下）
+- OK 手势截图：取 <video> 原始帧，快门音 + 弹入动效，写入 DCIM/Screenshots
+- git 仓库已初始化，首次提交 34e3fd0
+
+### 浏览器 PC 版的关键做法
+B 站会把移动 WebView 302 到 m 站。解决办法：
+1. `shouldInterceptRequest` 拦截主文档 GET，用 HttpURLConnection 以桌面请求头自己抓 HTML
+2. 处理 gzip（Content-Encoding），把 Set-Cookie 回灌 CookieManager
+3. 拦截 `bilibili://` 等非 http scheme，避免"网页无法打开"
+（仅主文档走自抓，子资源仍由 WebView 正常加载）
+
+### 模型摆放（对齐 Unity `RemoteModelPicker.ApplyPlacement`）
+- 枢轴（拍摄原点）锚到头显位置 + 水平朝向，只在打开/重新定位时取一次，不跟随头动
+- 场景：1:1 真实比例，最近面 ≥1.6m；小物件：targetSize/maxDim
+- 坐标：SHARP PLY 为 OpenCV（y 下 / z 前），内置 spz 已是 y 上，需按来源区分
+- z 方向按模型中心 z 的符号决定是否翻转（生成模型 z>0、内置 spz z<0）
+- 面板放在视线前方 1.2m、低于眼 0.5m（模型下方），随缩放/重新定位更新
+- 缩放上限 2.5×；面板实体必须 destroy，否则会残留挡住下一个模型
+
+### 待办（优先级）
+1. 推送到 GitHub（需要账号），拿到 Commit ID 填进比赛材料
+2. 30 分钟稳定性：连续开关模型/浏览器、反复生成
+3. 提交物料：图标 1024×1024、海报 2560×1440 + 1024×1024、详情图 2560×1440
+4. B 站播放偶发失败时用"刷新"；不追求 100% 自动播放
+5. 截图透明度/空洞属点密度限制，不要再调渲染参数
+
