@@ -1,0 +1,91 @@
+package com.jiarui.photosplat.data
+
+import android.content.Context
+import java.io.File
+
+/** 一个可查看的高斯模型。id 同时作为空间窗口的 tag。 */
+data class SplatModel(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val assetPath: String,
+    val thumbAsset: String,
+    val gaussianCount: String,
+    val fromStorage: Boolean = false,
+)
+
+object SplatCatalog {
+    const val KEY_MODEL_ID = "modelId"
+
+    /** 模型查看用的 Stage（无边界沉浸场景），与窗口画廊分开。 */
+    const val STAGE_ID = "ModelStage"
+
+    /** 浏览器窗口容器 id。 */
+    const val BROWSER_CONTAINER_ID = "Browser"
+
+    /** 上传+生成窗口容器 id。 */
+    const val UPLOAD_CONTAINER_ID = "Upload"
+
+    /** 视频窗口容器 id（TextureView 播放，可截帧）。 */
+    const val VIDEO_CONTAINER_ID = "VideoPlayer"
+
+    /** 传给视频窗口的视频地址（bundle key）。 */
+    const val KEY_VIDEO_URL = "videoUrl"
+
+    /** 仅用于开启 Full Space（手部追踪只在 Full Space 有数据）的空白 Stage。 */
+    const val AMBIENT_STAGE_ID = "AmbientStage"
+
+    /** 调试用：启动 Intent 带上 `-e autoOpen <modelId>` 即可自动打开模型窗口，无需在头显里点击。 */
+    const val EXTRA_AUTO_OPEN = "autoOpen"
+
+    val models = listOf(
+        SplatModel(
+            id = "tree",
+            title = "秋日大树",
+            subtitle = "公园长椅与金黄树冠",
+            assetPath = "viewer/tree.spz",
+            thumbAsset = "gallery/tree.jpg",
+            gaussianCount = "96 万",
+        ),
+        SplatModel(
+            id = "desk",
+            title = "办公室一角",
+            subtitle = "午后的窗边工位",
+            assetPath = "gallery/desk.spz",
+            thumbAsset = "gallery/desk.jpg",
+            gaussianCount = "100 万",
+        ),
+        SplatModel(
+            id = "lake",
+            title = "湖畔天际线",
+            subtitle = "城市建筑与水面倒影",
+            assetPath = "gallery/lake.spz",
+            thumbAsset = "gallery/lake.jpg",
+            gaussianCount = "104 万",
+        ),
+    )
+
+    fun byId(id: String?): SplatModel? = models.firstOrNull { it.id == id }
+}
+
+/** 把打包在 assets 里的模型复制到应用私有目录，供 SplatKit 直接读文件。 */
+object SplatStore {
+    fun ensureLocal(context: Context, model: SplatModel): File {
+        val dir = File(context.filesDir, "splats").apply { mkdirs() }
+        val file = File(dir, "${model.id}.spz")
+        val marker = File(dir, "${model.id}.done")
+        if (marker.exists() && file.length() > 1024) return file
+
+        val tmp = File(dir, "${model.id}.tmp")
+        context.assets.open(model.assetPath).use { input ->
+            tmp.outputStream().use { output -> input.copyTo(output) }
+        }
+        if (!tmp.renameTo(file)) {
+            file.delete()
+            tmp.copyTo(file, overwrite = true)
+            tmp.delete()
+        }
+        marker.writeText(file.length().toString())
+        return file
+    }
+}
