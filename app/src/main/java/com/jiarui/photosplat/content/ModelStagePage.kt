@@ -3,10 +3,12 @@ package com.jiarui.photosplat.content
 import android.os.Bundle
 import android.util.Log
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -18,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -116,6 +119,10 @@ private fun ModelStage(model: SplatModel) {
     // 用户手势叠加量：世界位移（米）与相对基准朝向的旋转
     var userOffset by remember(model.id) { mutableStateOf(Vector3.ZERO) }
     var userRotation by remember(model.id) { mutableStateOf(Quat.identity()) }
+    // 控制面板偏移（右/上，米）；默认关闭模型手势，避免误触选中模型
+    var panelDragX by remember(model.id) { mutableFloatStateOf(0f) }
+    var panelDragY by remember(model.id) { mutableFloatStateOf(0f) }
+    var modelGestures by remember(model.id) { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         hmd.start()
@@ -135,6 +142,8 @@ private fun ModelStage(model: SplatModel) {
         val s = placement.scale * zoom
         val baseQ = EulerAngles(0f, yaw, 0f).toQuat()
         val forward = baseQ.rotateVector(Vector3(0f, 0f, -1f))
+        val right = baseQ.rotateVector(Vector3(1f, 0f, 0f))
+        val up = baseQ.rotateVector(Vector3(0f, 1f, 0f))
 
         // 数据朝向不一定一致（生成的模型 z 为正、内置 spz 为负），
         // 先按中心 z 的符号决定是否翻转 z；SHARP PLY 是 OpenCV（y 向下），内置 spz 已是 y 向上
@@ -177,20 +186,24 @@ private fun ModelStage(model: SplatModel) {
             )
         )
 
-        // 面板放在模型下方：视线前方 1.2m、低于眼睛，避免挡住模型
-        panelEntity?.components[TransformComponent::class.java]?.setPosition(
-            Vector3(
-                eye.x + forward.x * 1.2f,
-                eye.y - 0.5f,
-                eye.z + forward.z * 1.2f,
+        // 面板放在模型下方：视线前方 1.2m、低于眼睛；支持用户拖动并始终面向初始朝向
+        panelEntity?.components[TransformComponent::class.java]?.apply {
+            setQuaternion(baseQ)
+            setPosition(
+                Vector3(
+                    eye.x + forward.x * 1.2f + right.x * panelDragX + up.x * panelDragY,
+                    eye.y - 0.5f + right.y * panelDragX + up.y * panelDragY,
+                    eye.z + forward.z * 1.2f + right.z * panelDragX + up.z * panelDragY,
+                )
             )
-        )
+        }
     }
 
     SpatialView(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(entity) {
+            .pointerInput(entity, modelGestures) {
+                if (!modelGestures) return@pointerInput
                 val target = entity ?: return@pointerInput
                 detectSpatialTransformGesture(
                     context = context,
@@ -231,6 +244,26 @@ private fun ModelStage(model: SplatModel) {
                         .padding(horizontal = 28.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x22FFFFFF))
+                            .pointerInput(Unit) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    panelDragX = (panelDragX + dragAmount.x.pxToMeters(density, converter))
+                                        .coerceIn(-0.9f, 0.9f)
+                                    panelDragY = (panelDragY - dragAmount.y.pxToMeters(density, converter))
+                                        .coerceIn(-0.7f, 0.7f)
+                                    applyTransform()
+                                }
+                            }
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Text("≡ 拖动面板", fontSize = 16.sp, color = Color(0x99FFFFFF))
+                    }
                     Text(model.title, fontSize = 40.sp, color = Color.White)
                     Text(
                         "${model.subtitle} · ${model.gaussianCount} 高斯点",
@@ -248,6 +281,8 @@ private fun ModelStage(model: SplatModel) {
                             zoom = 1f
                             userOffset = Vector3.ZERO
                             userRotation = Quat.identity()
+                            panelDragX = 0f
+                            panelDragY = 0f
                             applyTransform()
                         }) {
                             Text("复位", fontSize = 20.sp)
@@ -260,18 +295,30 @@ private fun ModelStage(model: SplatModel) {
                                 zoom = 1f
                                 userOffset = Vector3.ZERO
                                 userRotation = Quat.identity()
+                                panelDragX = 0f
+                                panelDragY = 0f
                                 applyTransform()
                                 Log.i(TAG, "recenter eye=$eye yaw=$yaw")
                             }
                         }) {
                             Text("重新定位", fontSize = 20.sp)
                         }
+                        Button(onClick = {
+                            modelGestures = !modelGestures
+                            Log.i(TAG, "model gestures=$modelGestures")
+                        }) {
+                            Text(if (modelGestures) "手势:开" else "手势:关", fontSize = 18.sp)
+                        }
                         Button(onClick = { scope.launch { navigator.closeStage() } }) {
                             Text("退出", fontSize = 20.sp)
                         }
                     }
                     Text(
-                        "单指捏合拖动移动 · 双手捏合缩放/旋转",
+                        if (modelGestures) {
+                            "模型手势已开：拖动/缩放/旋转 · 拖动手柄移动面板"
+                        } else {
+                            "模型已锁定 · 拖动手柄移动面板；点「手势:关」解锁 3D 交互"
+                        },
                         fontSize = 18.sp,
                         color = Color(0x99FFFFFF),
                     )
