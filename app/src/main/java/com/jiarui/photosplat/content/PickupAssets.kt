@@ -87,13 +87,13 @@ internal fun createPickupAssets(
         setQuaternion(cardQ)
     }
 
-    // 照片按网格采样成 ~400 个像素点，按颜色分桶后用实例化网格渲染
-    val rows = sqrt(420f / aspect).roundToInt().coerceIn(12, 28)
-    val cols = (rows * aspect).roundToInt().coerceIn(12, 40)
+    // 照片按网格采样成 ~240 个像素点，按 8 个颜色桶实例化渲染
+    val rows = sqrt(240f / aspect).roundToInt().coerceIn(10, 22)
+    val cols = (rows * aspect).roundToInt().coerceIn(10, 32)
     val halfW = cardW * 0.5f
     val halfH = cardH * 0.5f
-    val sums = FloatArray(27 * 3)
-    val counts = IntArray(27)
+    val sums = FloatArray(8 * 3)
+    val counts = IntArray(8)
     val dots = ArrayList<PhotoDot>(rows * cols)
     for (row in 0 until rows) {
         for (col in 0 until cols) {
@@ -105,9 +105,10 @@ internal fun createPickupAssets(
             val rf = android.graphics.Color.red(c) / 255f
             val gf = android.graphics.Color.green(c) / 255f
             val bf = android.graphics.Color.blue(c) / 255f
-            val bucket = (rf * 2.999f).toInt() * 9 +
-                (gf * 2.999f).toInt() * 3 +
-                (bf * 2.999f).toInt()
+            // 2x2x2 = 8 个颜色桶，draw call 更少
+            val bucket = (rf * 1.999f).toInt() * 4 +
+                (gf * 1.999f).toInt() * 2 +
+                (bf * 1.999f).toInt()
             sums[bucket * 3] += rf
             sums[bucket * 3 + 1] += gf
             sums[bucket * 3 + 2] += bf
@@ -137,7 +138,7 @@ internal fun createPickupAssets(
     val dotMesh = MeshResource.createBox(Vector3(0.0024f))
     val resources = ArrayList<MeshInstancesResource>()
     val particles = ArrayList<Entity>()
-    for (b in 0 until 27) {
+    for (b in 0 until 8) {
         if (counts[b] == 0) continue
         val resIndex = resources.size
         val members = dots.filter { it.bucket == b }

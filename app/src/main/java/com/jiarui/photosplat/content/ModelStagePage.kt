@@ -78,8 +78,6 @@ private class PickupState {
     var tick = 0
     var pinchStart = 0L
     var lastHand = 0L
-    /** 必须先松开手再重新捏合，避免点击"在空间中打开"时残留的捏合直接触发。 */
-    var armed = false
     var revealStart = 0L
     var revealFrom = Vector3.ZERO
     var revealPos = Vector3.ZERO
@@ -263,7 +261,6 @@ private fun ModelStage(model: SplatModel) {
 
     fun cancelPickup() {
         pickup.phase = PickupPhase.CARD
-        pickup.armed = false
         pickup.card?.enabled = true
         pickup.cardBack?.enabled = true
         pickup.particleEntities.forEach { it.enabled = false }
@@ -402,10 +399,8 @@ private fun ModelStage(model: SplatModel) {
                             val onCard = abs(lx) < st.cardHalfW + 0.05f &&
                                 abs(ly) < st.cardHalfH + 0.05f &&
                                 lz > -0.08f && lz < 0.15f
-                            // 手先张开过一次才允许触发（避免点击窗口时的捏合残留）
-                            if (gap > 0.05f) st.armed = true
-                            if (st.armed && gap < 0.035f && onCard) {
-                                st.armed = false
+                            // 手碰到照片再捏合就触发
+                            if (gap < 0.035f && onCard) {
                                 st.phase = PickupPhase.TRANSFER
                                 st.pinchStart = now
                                 st.card?.enabled = false
@@ -426,9 +421,10 @@ private fun ModelStage(model: SplatModel) {
                         } else {
                             st.lastHand = now
                             val elapsed = (now - st.pinchStart) / 1000f
-                            // 实例化粒子：隔帧更新，~1000 个点也不掉帧
+                            // 实例化粒子：隔几帧更新一次，避免每帧 200+ 次 JNI 调用掉帧
                             st.tick++
-                            if (st.tick % 3 == 0) {
+                            val stride = if (st.phase == PickupPhase.GATHER) 6 else 4
+                            if (st.tick % stride == 0) {
                                 // 朝头方向偏移，粒子停在手掌朝向用户的一侧，不会钻到手后面
                                 val head = hmd.latestData.hmdPose.position
                                 val hx = head.x - palm.x
