@@ -181,8 +181,8 @@ B 站会把移动 WebView 302 到 m 站。解决办法：
 ### 本轮应用改动
 - 全局改名「拾境工作台」，画廊副标题改为图片→场景→裁切→AI 再创作
 - 「生成」和「浏览器」按钮先 `closeStage()` 回 Shared Space，避免 Full Space 挡住 PICO 系统界面
-- 画廊示例模型：湖畔天际线 → 沙岩遗迹（用户网页上传，服务器 job `c76a79d4`，`_core.ply` 1M 点 → `desert.spz` 13.5MB；缩略图取上传原图中心裁切）
-  - 转换命令：`npx @playcanvas/splat-transform c76a79d4_core.ply --filter-nan desert.spz`
+- 画廊三个示例：北京银杏树 / 办公室一角 / 游戏展会（用户网页上传，服务器 job `c76a79d4`，`_core.ply` 1M 点 → `expo.spz` 13.5MB；缩略图取上传原图中心裁切）
+  - 转换命令：`npx @playcanvas/splat-transform c76a79d4_core.ply --filter-nan expo.spz`
 - `SplatModel.yDown` 用于显式标记 OpenCV（y 下）来源；内置 spz 已由加载器转成 y 上，生成 PLY 仍走 `fromStorage` 翻转
 
 ### 待做（按定稿流程）

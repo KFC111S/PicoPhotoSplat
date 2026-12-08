@@ -48,8 +48,8 @@ object SplatCatalog {
     val models = listOf(
         SplatModel(
             id = "tree",
-            title = "秋日大树",
-            subtitle = "公园长椅与金黄树冠",
+            title = "北京银杏树",
+            subtitle = "北京街头的金黄树冠",
             assetPath = "viewer/tree.spz",
             thumbAsset = "gallery/tree.jpg",
             gaussianCount = "96 万",
@@ -63,11 +63,11 @@ object SplatCatalog {
             gaussianCount = "100 万",
         ),
         SplatModel(
-            id = "desert",
-            title = "沙岩遗迹",
-            subtitle = "最新上传 · SHARP 重建",
-            assetPath = "gallery/desert.spz",
-            thumbAsset = "gallery/desert.jpg",
+            id = "expo",
+            title = "游戏展会",
+            subtitle = "展会现场的光影与人群",
+            assetPath = "gallery/expo.spz",
+            thumbAsset = "gallery/expo.jpg",
             gaussianCount = "100 万",
         ),
     )
