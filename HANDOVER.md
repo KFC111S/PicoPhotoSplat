@@ -82,7 +82,7 @@ adb logcat -d | grep -E "PhotoSplat:"
   2. 控制面板 AttachmentPanel 位置/可读性
   3. Mixed 样式下模型与真实环境融合是否正常
 - [ ] 比赛硬性项：**多窗口**（Stage 打开时画廊窗口必须保留，交互体验 15 分）
-- [ ] 3D 交互：抓取/旋转/远近（目前只有 缩小/放大/适应 按钮）
+- [x] 3D 交互：单指拖动移动 + 双手缩放/旋转（2026-12-08 实现，待真机验证）
 - [ ] 照片上传流程（POST /v1/generate → 轮询 /v1/status/{id} → 下载 _core.ply → 转 spz）
 - [ ] 30 分钟稳定性测试
 - [ ] **GitHub 仓库 + Commit ID**（当前目录不是 git 仓库，必须做）
@@ -132,3 +132,33 @@ B 站会把移动 WebView 302 到 m 站。解决办法：
 4. B 站播放偶发失败时用"刷新"；不追求 100% 自动播放
 5. 截图透明度/空洞属点密度限制，不要再调渲染参数
 
+
+## 十、2026-12-08：3D 交互（拖动/缩放/旋转）
+
+### 已实现
+- `ModelStagePage.kt` 用 `detectSpatialTransformGesture` 统一处理拖动、双手缩放、双手旋转
+  - 拖动：`dragAmount` 是视图局部像素，按 SDK 示例用 `PhysicalLengthConverter.dpToLength` 换算成米，x 向右、-y、z 累加到世界位移
+  - 缩放：`scaleValue` 是增量，乘到 `zoom`（限制 0.2~2.5）
+  - 旋转：`rotation` 是增量四元数，左乘累积到 `userRotation`
+- 交互命中：给模型根实体加了一个**位于可视中心的子实体**，挂 `InteractableComponent + CollisionComponent`（盒形，尺寸=本地包围盒），`TargetEntity.hit(模型根)` 把命中归属到模型
+- 旋转/缩放以模型可视中心为枢轴（`applyTransform` 里做枢轴补偿），不会绕拍摄原点甩出去
+- 面板新增「复位」：清空位移/旋转并恢复 1×；「重新定位」也会清空手势叠加
+- 摆放距离改为加载时测一次 `nearUnit`（近面距离/缩放），之后不再逐帧 `getVisualBounds`，update 回调已置空
+
+### 待真机验证
+1. 碰撞盒能否被手/射线命中（日志 `gesture begin/end`）
+2. 拖动方向是否符合直觉（尤其 z 深度）
+3. 双手缩放时模型是否保持在原位（当前按近面固定距离的按钮逻辑会同时微调距离）
+4. 旋转枢轴是否符合预期；场景模型（1:1）拖动是否过大
+
+### 构建
+- `./gradlew assembleDebug` 通过（2026-12-08）
+
+## 十一、2026-12-08：作品沉淀到画廊
+
+- `SplatCatalog.generatedModels(context)` 扫描 `filesDir/models/*.ply|*.spz`，按时间倒序生成卡片
+- 画廊新增「我的作品」区（无作品时显示引导文案），生成过的模型可随时重新打开
+- `UploadPage` 下载完成后把上传的 JPEG 另存为 `<id>.jpg` 作为缩略图
+- 画廊缩略图按最长边 512 采样解码，避免 4K 截图解码卡顿
+- 打开本地模型仍走 `modelPath` + `LoadType.FROM_STORAGE`
+- 画廊每 3s 扫描一次目录，生成完成后无需重启应用即可看到新卡片

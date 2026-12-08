@@ -19,15 +19,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
+import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.GaussianSplattingComponent
+import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.LoadType
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.resource.GaussianSplattingResource
+import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
+import com.pico.spatial.core.ecs.resource.ShapeResource
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
@@ -36,6 +44,11 @@ import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
+import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTransformGesture
+import com.pico.spatial.ui.platform.LengthUnit
+import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
+import com.pico.spatial.ui.platform.PhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -58,6 +71,8 @@ private data class Placement(
     val center: Vector3,
     val size: Vector3,
     val isScene: Boolean = false,
+    /** 基准朝向下"近面到枢轴"的距离 / 缩放，用于免包围盒重算摆放距离。 */
+    val nearUnit: Float = 0f,
 )
 
 private data class HeadPose(val position: Vector3, val rotation: Quat)
@@ -87,6 +102,9 @@ private fun ModelStage(model: SplatModel) {
     val navigator = LocalSpatialNavigator.current
     val scope = rememberCoroutineScope()
     val hmd = remember { HMDTrackingProvider() }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val converter = LocalPhysicalLengthConverter.current
 
     var status by remember(model.id) { mutableStateOf("正在加载 ${model.gaussianCount} 高斯点…") }
     var zoom by remember(model.id) { mutableFloatStateOf(1f) }
@@ -95,6 +113,9 @@ private fun ModelStage(model: SplatModel) {
     var eye by remember(model.id) { mutableStateOf(Vector3(0f, 1.4f, 0f)) }
     var yaw by remember(model.id) { mutableFloatStateOf(0f) }
     var placement by remember(model.id) { mutableStateOf(Placement(1f, Vector3.ZERO, Vector3.ZERO)) }
+    // 用户手势叠加量：世界位移（米）与相对基准朝向的旋转
+    var userOffset by remember(model.id) { mutableStateOf(Vector3.ZERO) }
+    var userRotation by remember(model.id) { mutableStateOf(Quat.identity()) }
 
     DisposableEffect(Unit) {
         hmd.start()
@@ -112,37 +133,48 @@ private fun ModelStage(model: SplatModel) {
         val node = entity ?: return
         val transform = node.components[TransformComponent::class.java] ?: return
         val s = placement.scale * zoom
-        val forward = EulerAngles(0f, yaw, 0f).toQuat().rotateVector(Vector3(0f, 0f, -1f))
+        val baseQ = EulerAngles(0f, yaw, 0f).toQuat()
+        val forward = baseQ.rotateVector(Vector3(0f, 0f, -1f))
 
         // 数据朝向不一定一致（生成的模型 z 为正、内置 spz 为负），
-        // 先按中心 z 的符号决定是否翻转 z，再把枢轴放到眼睛处测量真实包围盒。
+        // 先按中心 z 的符号决定是否翻转 z；SHARP PLY 是 OpenCV（y 向下），内置 spz 已是 y 向上
         val zSign = if (placement.center.z >= 0f) -1f else 1f
-        // 只有 SHARP 输出的 PLY 是 OpenCV 坐标（y 向下）；内置 spz 已经是 y 向上
         val ySign = if (model.fromStorage) -1f else 1f
-        transform.setEulerAngles(EulerAngles(0f, yaw, 0f))
-        transform.setScaleVector(Vector3(s, s * ySign, s * zSign))
-        transform.setPosition(eye)
+        val scaleVec = Vector3(s, s * ySign, s * zSign)
+        val fullQ = (userRotation * baseQ).normalize()
 
-        val bounds = runCatching { node.getVisualBounds(null) }.getOrNull()
-        val offset = if (bounds == null) {
-            offsetFor(placement.center, placement.size, s)
+        val offset = if (placement.nearUnit != 0f) {
+            if (placement.isScene) {
+                maxOf(0f, SCENE_MIN_DISTANCE - s * placement.nearUnit)
+            } else {
+                TARGET_DISTANCE - s * placement.nearUnit
+            }
         } else {
-            // 最近的包围盒面沿视线方向的投影距离
-            val toCenter = Vector3(
-                bounds.center.x - eye.x,
-                bounds.center.y - eye.y,
-                bounds.center.z - eye.z,
-            )
-            val along = toCenter.x * forward.x + toCenter.y * forward.y + toCenter.z * forward.z
-            val spread =
-                kotlin.math.abs(forward.x) * bounds.halfExtent.x +
-                    kotlin.math.abs(forward.y) * bounds.halfExtent.y +
-                    kotlin.math.abs(forward.z) * bounds.halfExtent.z
-            (if (placement.isScene) SCENE_MIN_DISTANCE else TARGET_DISTANCE) - (along - spread)
+            offsetFor(placement.center, placement.size, s)
         }
+        val basePos = Vector3(
+            eye.x + forward.x * offset,
+            eye.y + forward.y * offset,
+            eye.z + forward.z * offset,
+        )
 
+        // 用户旋转/缩放以模型可视中心为枢轴，避免绕拍摄原点甩动
+        val pivot = Vector3(
+            placement.center.x * scaleVec.x,
+            placement.center.y * scaleVec.y,
+            placement.center.z * scaleVec.z,
+        )
+        val pivotBase = baseQ.rotateVector(pivot)
+        val pivotNow = fullQ.rotateVector(pivot)
+
+        transform.setQuaternion(fullQ)
+        transform.setScaleVector(scaleVec)
         transform.setPosition(
-            Vector3(eye.x + forward.x * offset, eye.y + forward.y * offset, eye.z + forward.z * offset)
+            Vector3(
+                basePos.x + userOffset.x + pivotBase.x - pivotNow.x,
+                basePos.y + userOffset.y + pivotBase.y - pivotNow.y,
+                basePos.z + userOffset.z + pivotBase.z - pivotNow.z,
+            )
         )
 
         // 面板放在模型下方：视线前方 1.2m、低于眼睛，避免挡住模型
@@ -156,7 +188,41 @@ private fun ModelStage(model: SplatModel) {
     }
 
     SpatialView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(entity) {
+                val target = entity ?: return@pointerInput
+                detectSpatialTransformGesture(
+                    context = context,
+                    targetedToEntity = TargetEntity.hit(target),
+                    onTransformBegin = { Log.i(TAG, "gesture begin") },
+                    onTransformEnd = {
+                        Log.i(TAG, "gesture end offset=$userOffset zoom=$zoom rot=$userRotation")
+                    },
+                ) { value ->
+                    var changed = false
+
+                    // 视图局部坐标：x 向右、y 向下、z 为手势深度，统一换算成米后累加
+                    val drag = value.dragAmount
+                    if (drag.x != 0f || drag.y != 0f || drag.z != 0f) {
+                        userOffset = Vector3(
+                            userOffset.x + drag.x.pxToMeters(density, converter),
+                            userOffset.y - drag.y.pxToMeters(density, converter),
+                            userOffset.z + drag.z.pxToMeters(density, converter),
+                        )
+                        changed = true
+                    }
+                    if (value.scaleValue.isFinite() && value.scaleValue != 1f) {
+                        zoom = (zoom * value.scaleValue).coerceIn(0.2f, 2.5f)
+                        changed = true
+                    }
+                    if (value.rotation.degree.isFinite() && value.rotation.degree != 0f) {
+                        userRotation = (value.rotation.toQuaternion() * userRotation).normalize()
+                        changed = true
+                    }
+                    if (changed) applyTransform()
+                }
+            },
         attachments = {
             AttachmentPanel(id = PANEL_ID) {
                 Column(
@@ -178,14 +244,22 @@ private fun ModelStage(model: SplatModel) {
                         Button(onClick = { zoom = (zoom * 1.25f).coerceAtMost(2.5f); applyTransform() }) {
                             Text("放大", fontSize = 20.sp)
                         }
-                        Button(onClick = { zoom = 1f; applyTransform() }) {
-                            Text("适应", fontSize = 20.sp)
+                        Button(onClick = {
+                            zoom = 1f
+                            userOffset = Vector3.ZERO
+                            userRotation = Quat.identity()
+                            applyTransform()
+                        }) {
+                            Text("复位", fontSize = 20.sp)
                         }
                         Button(onClick = {
                             scope.launch {
                                 val pose = awaitHeadPose(hmd) ?: return@launch
                                 eye = Vector3(pose.position.x, pose.position.y - 0.3f, pose.position.z)
                                 yaw = pose.rotation.toEulerAngles().yaw
+                                zoom = 1f
+                                userOffset = Vector3.ZERO
+                                userRotation = Quat.identity()
                                 applyTransform()
                                 Log.i(TAG, "recenter eye=$eye yaw=$yaw")
                             }
@@ -196,6 +270,11 @@ private fun ModelStage(model: SplatModel) {
                             Text("退出", fontSize = 20.sp)
                         }
                     }
+                    Text(
+                        "单指捏合拖动移动 · 双手捏合缩放/旋转",
+                        fontSize = 18.sp,
+                        color = Color(0x99FFFFFF),
+                    )
                     if (status.isNotEmpty()) {
                         Text(status, fontSize = 20.sp, color = Color(0xCCFFFFFF))
                     }
@@ -238,17 +317,61 @@ private fun ModelStage(model: SplatModel) {
                 val bounds = runCatching { node.getVisualBounds(null) }.getOrNull()
                 val size = bounds?.size ?: Vector3.ZERO
                 val center = bounds?.center ?: Vector3.ZERO
-                placement = Placement(scaleFor(size), center, size, isScene(size))
+                val scale = scaleFor(size)
+                val scene = isScene(size)
+
+                // 可交互：碰撞盒挂在可视中心上，作为模型的子实体。
+                // 根实体是高斯渲染体本身，手势命中后按 TargetEntity.hit(root) 归属到模型。
+                val collider = Entity()
+                collider.components[TransformComponent::class.java] = TransformComponent().apply {
+                    setPosition(center)
+                }
+                collider.components[InteractableComponent::class.java] = InteractableComponent()
+                collider.components[CollisionComponent::class.java] = CollisionComponent(
+                    collisionShape = listOf(
+                        ShapeResource.createBox(
+                            Vector3(
+                                maxOf(size.x, 0.02f),
+                                maxOf(size.y, 0.02f),
+                                maxOf(size.z, 0.02f),
+                            )
+                        )
+                    ),
+                    physicsMaterial = PhysicsMaterialResource(),
+                )
+                node.addChild(collider)
+
+                // 用基准朝向测一次"近面距离/缩放"，之后缩放与手势不再逐帧求包围盒
+                val baseQ = EulerAngles(0f, yaw, 0f).toQuat()
+                val forward = baseQ.rotateVector(Vector3(0f, 0f, -1f))
+                val zSign = if (center.z >= 0f) -1f else 1f
+                val ySign = if (model.fromStorage) -1f else 1f
+                node.components[TransformComponent::class.java]?.apply {
+                    setQuaternion(baseQ)
+                    setScaleVector(Vector3(scale, scale * ySign, scale * zSign))
+                    setPosition(eye)
+                }
+                val placed = runCatching { node.getVisualBounds(null) }.getOrNull()
+                val nearUnit = placed?.let { b ->
+                    val along = forward.x * (b.center.x - eye.x) +
+                        forward.y * (b.center.y - eye.y) +
+                        forward.z * (b.center.z - eye.z)
+                    val spread = kotlin.math.abs(forward.x) * b.halfExtent.x +
+                        kotlin.math.abs(forward.y) * b.halfExtent.y +
+                        kotlin.math.abs(forward.z) * b.halfExtent.z
+                    (along - spread) / scale
+                }?.takeIf { it.isFinite() } ?: 0f
+
+                placement = Placement(scale, center, size, scene, nearUnit)
                 entity = node
                 applyTransform()
                 status = ""
                 Log.i(
                     TAG,
-                    "${model.id} mounted scale=${placement.scale} size=$size center=$center offset=${offsetFor(center, size, placement.scale)}",
+                    "${model.id} mounted scale=$scale size=$size center=$center nearUnit=$nearUnit",
                 )
             }
 
-            val gaze = EulerAngles(0f, yaw, 0f).toQuat().rotateVector(Vector3(0f, 0f, -1f))
             panelEntity = attachments.entity(PANEL_ID)
             panelEntity?.let {
                 content.addEntity(it)
@@ -256,7 +379,7 @@ private fun ModelStage(model: SplatModel) {
                 applyTransform()
             }
         },
-        update = { _, _ -> applyTransform() },
+        update = { _, _ -> },
     )
 }
 
@@ -280,6 +403,10 @@ private fun offsetFor(center: Vector3, size: Vector3, scale: Float): Float {
         TARGET_DISTANCE - scale * nearLocal
     }
 }
+
+/** Compose 像素坐标换算成物理米（与 SDK Free 3D Drag 示例一致）。 */
+private fun Float.pxToMeters(density: Density, converter: PhysicalLengthConverter): Float =
+    with(density) { converter.dpToLength(toDp(), LengthUnit.Meters) }
 
 private suspend fun awaitHeadPose(provider: HMDTrackingProvider): HeadPose? {
     repeat(40) {

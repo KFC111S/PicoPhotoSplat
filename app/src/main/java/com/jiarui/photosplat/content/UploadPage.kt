@@ -105,6 +105,11 @@ fun UploadPage() {
                 return@launch
             }
 
+            // 保存原图作为画廊缩略图，方便之后从「我的作品」再次打开
+            withContext(Dispatchers.IO) {
+                runCatching { File(dir, "$id.jpg").writeBytes(jpeg) }
+            }
+
             status = "完成：${file.name}（${file.length() / 1024} KB）"
             busy = false
             // 先关掉旧 Stage，避免上一个模型/面板残留

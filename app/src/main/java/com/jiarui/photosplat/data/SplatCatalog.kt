@@ -2,6 +2,9 @@ package com.jiarui.photosplat.data
 
 import android.content.Context
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** 一个可查看的高斯模型。id 同时作为空间窗口的 tag。 */
 data class SplatModel(
@@ -12,6 +15,8 @@ data class SplatModel(
     val thumbAsset: String,
     val gaussianCount: String,
     val fromStorage: Boolean = false,
+    /** 本地生成模型的缩略图文件（绝对路径）；为空时回退到 assets 的 [thumbAsset]。 */
+    val thumbFile: String? = null,
 )
 
 object SplatCatalog {
@@ -66,6 +71,31 @@ object SplatCatalog {
     )
 
     fun byId(id: String?): SplatModel? = models.firstOrNull { it.id == id }
+
+    /** 扫描本地已生成的高斯模型（filesDir/models），按时间倒序。 */
+    fun generatedModels(context: Context): List<SplatModel> {
+        val dir = File(context.filesDir, "models")
+        val files = dir.listFiles { file ->
+            file.isFile && (file.extension.equals("ply", true) || file.extension.equals("spz", true))
+        } ?: return emptyList()
+
+        val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+        return files
+            .sortedByDescending { it.lastModified() }
+            .map { file ->
+                val thumb = File(dir, file.nameWithoutExtension + ".jpg")
+                SplatModel(
+                    id = "gen:" + file.nameWithoutExtension,
+                    title = "我的重建",
+                    subtitle = "SHARP 重建 · " + formatter.format(Date(file.lastModified())),
+                    assetPath = file.absolutePath,
+                    thumbAsset = "",
+                    gaussianCount = "—",
+                    fromStorage = true,
+                    thumbFile = thumb.takeIf { it.isFile }?.absolutePath,
+                )
+            }
+    }
 }
 
 /** 把打包在 assets 里的模型复制到应用私有目录，供 SplatKit 直接读文件。 */
