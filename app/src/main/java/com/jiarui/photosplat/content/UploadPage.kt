@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SharpClient
 import com.jiarui.photosplat.data.SplatCatalog
 import com.pico.spatial.ui.design.Button
@@ -112,17 +113,20 @@ fun UploadPage() {
 
             status = "完成：${file.name}（${file.length() / 1024} KB）"
             busy = false
-            // 先关掉旧 Stage，避免上一个模型/面板残留
-            runCatching { navigator.closeStage() }
-            withContext(Dispatchers.Main) { kotlinx.coroutines.delay(300) }
-            navigator.openStage(
-                SplatCatalog.STAGE_ID,
-                com.pico.spatial.ui.platform.containers.StageStyle.Mixed,
-                Bundle().apply {
-                    putString("modelPath", file.absolutePath)
-                    putString("modelTitle", "我的重建")
-                },
-            )
+
+            val bundle = Bundle().apply {
+                putString("modelPath", file.absolutePath)
+                putString("modelTitle", "我的重建")
+            }
+            ModelSelection.select(bundle)
+            // Stage 已打开时原地换模型，保持初始空间位置；没打开才新建。
+            if (!ModelSelection.stageOpen) {
+                navigator.openStage(
+                    SplatCatalog.STAGE_ID,
+                    com.pico.spatial.ui.platform.containers.StageStyle.Mixed,
+                    bundle,
+                )
+            }
         }
     }
 

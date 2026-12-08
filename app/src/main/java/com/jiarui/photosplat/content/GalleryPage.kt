@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
 import com.pico.spatial.ui.design.Button
@@ -62,6 +63,7 @@ fun GalleryPage() {
         val model = SplatCatalog.byId(autoOpen) ?: return@LaunchedEffect
         delay(1200)
         val bundle = Bundle().apply { putString(SplatCatalog.KEY_MODEL_ID, model.id) }
+        ModelSelection.select(bundle)
         navigator.openStage(SplatCatalog.STAGE_ID, StageStyle.Mixed, bundle)
     }
 
@@ -99,10 +101,12 @@ fun GalleryPage() {
                 putString(SplatCatalog.KEY_MODEL_ID, model.id)
             }
         }
-        scope.launch {
-            // 已在 Stage 里换模型时先关闭再重开，保证内容按新的 bundle 重建。
-            navigator.closeStage()
-            navigator.openStage(SplatCatalog.STAGE_ID, StageStyle.Mixed, bundle)
+        ModelSelection.select(bundle)
+        // Stage 已经打开时只换内容，保持初始空间位置不变；没打开才新建 Stage。
+        if (!ModelSelection.stageOpen) {
+            scope.launch {
+                navigator.openStage(SplatCatalog.STAGE_ID, StageStyle.Mixed, bundle)
+            }
         }
     }
 

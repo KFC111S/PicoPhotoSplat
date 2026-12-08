@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
 import com.pico.spatial.core.ecs.CollisionComponent
@@ -82,11 +84,19 @@ private data class HeadPose(val position: Vector3, val rotation: Quat)
 
 @Composable
 fun ModelStagePage(bundle: Bundle?) {
-    val generatedPath = bundle?.getString("modelPath")
+    DisposableEffect(Unit) {
+        ModelSelection.stageOpen = true
+        onDispose { ModelSelection.stageOpen = false }
+    }
+
+    // 已打开 Stage 时，画廊/上传窗口只更新 ModelSelection.bundle；
+    // 这里原地重建模型，Stage 的空间原点保持不变。
+    val activeBundle = ModelSelection.bundle ?: bundle
+    val generatedPath = activeBundle?.getString("modelPath")
     val model = if (!generatedPath.isNullOrBlank()) {
         SplatModel(
             id = "generated",
-            title = bundle?.getString("modelTitle") ?: "我的重建",
+            title = activeBundle?.getString("modelTitle") ?: "我的重建",
             subtitle = "刚生成的高斯模型",
             assetPath = generatedPath,
             thumbAsset = "",
@@ -94,10 +104,13 @@ fun ModelStagePage(bundle: Bundle?) {
             fromStorage = true,
         )
     } else {
-        SplatCatalog.byId(bundle?.getString(SplatCatalog.KEY_MODEL_ID))
+        SplatCatalog.byId(activeBundle?.getString(SplatCatalog.KEY_MODEL_ID))
             ?: SplatCatalog.models.first()
     }
-    ModelStage(model)
+
+    key(ModelSelection.sessionId) {
+        ModelStage(model)
+    }
 }
 
 @Composable
@@ -298,7 +311,10 @@ private fun ModelStage(model: SplatModel) {
                         }) {
                             Text("重新定位", fontSize = 20.sp)
                         }
-                        Button(onClick = { scope.launch { navigator.closeStage() } }) {
+                        Button(onClick = {
+                            ModelSelection.stageOpen = false
+                            scope.launch { navigator.closeStage() }
+                        }) {
                             Text("退出", fontSize = 20.sp)
                         }
                     }
