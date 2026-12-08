@@ -81,9 +81,9 @@ import kotlinx.coroutines.withContext
 private const val TAG = "PhotoSplat"
 private const val PANEL_ID = "model_panel"
 private const val CUT_PANEL_ID = "cut_panel"
-private const val CUT_PANEL_W = 2400
-private const val CUT_PANEL_H = 2400
-private const val CUT_PANEL_SCALE = 1.35f
+private const val CUT_PANEL_W = 1600
+private const val CUT_PANEL_H = 1600
+private const val CUT_PANEL_SCALE = 1.0f
 
 /**
  * 与 Unity 版 RemoteModelPoller.ApplyPlacement 一致的摆放参数：
@@ -247,9 +247,9 @@ private fun ModelStage(model: SplatModel) {
             setScaleVector(Vector3(CUT_PANEL_SCALE, CUT_PANEL_SCALE, CUT_PANEL_SCALE))
             setPosition(
                 Vector3(
-                    eye.x + forward.x * 0.9f,
+                    eye.x + forward.x * 1.4f,
                     eye.y,
-                    eye.z + forward.z * 0.9f,
+                    eye.z + forward.z * 1.4f,
                 )
             )
         }
