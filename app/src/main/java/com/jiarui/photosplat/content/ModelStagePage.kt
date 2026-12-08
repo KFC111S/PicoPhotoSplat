@@ -64,6 +64,7 @@ import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.PhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -258,10 +259,6 @@ private fun ModelStage(model: SplatModel) {
         }
         val node = entity ?: return
         val transform = node.components[TransformComponent::class.java] ?: return
-        val bounds = runCatching { node.getVisualBounds(null) }.getOrNull() ?: run {
-            cutStatus = "拿不到模型包围盒"
-            return
-        }
 
         val dx = end.x - start.x
         val dy = end.y - start.y
@@ -280,27 +277,27 @@ private fun ModelStage(model: SplatModel) {
         val right = baseQ.rotateVector(Vector3(1f, 0f, 0f))
         val up = baseQ.rotateVector(Vector3(0f, 1f, 0f))
 
-        // 把模型包围盒中心投影到面板平面，用于让线的位置影响切割偏移
-        val panelPos = Vector3(eye.x + forward.x * 0.9f, eye.y, eye.z + forward.z * 0.9f)
-        val center = bounds.center
-        val toCenter = Vector3(center.x - eye.x, center.y - eye.y, center.z - eye.z)
-        val denom = toCenter.x * forward.x + toCenter.y * forward.y + toCenter.z * forward.z
-        var centerPanelX = 0f
-        var centerPanelY = 0f
-        if (denom > 0.01f) {
-            val t = 0.9f / denom
-            val hitX = eye.x + toCenter.x * t
-            val hitY = eye.y + toCenter.y * t
-            val hitZ = eye.z + toCenter.z * t
-            centerPanelX =
-                (hitX - panelPos.x) * right.x + (hitY - panelPos.y) * right.y + (hitZ - panelPos.z) * right.z
-            centerPanelY =
-                (hitX - panelPos.x) * up.x + (hitY - panelPos.y) * up.y + (hitZ - panelPos.z) * up.z
-        }
-
+        // 画线中点换算到面板物理坐标（米）
         val midPanelX = ((start.x + end.x) * 0.5f - CUT_PANEL_W * 0.5f).pxToMeters(density, converter)
         val midPanelY = ((start.y + end.y) * 0.5f - CUT_PANEL_H * 0.5f).pxToMeters(density, converter)
-        val offset = (midPanelX - centerPanelX) * nx + (midPanelY - centerPanelY) * ny
+
+        // 用“视线穿过画线中点”的方式取平面点：落在模型近面附近，
+        // 不再用包围盒中心（离群点会把中心拉到模型外，导致只剩一小块壳）。
+        val rayDir = Vector3(
+            forward.x * 0.9f + right.x * midPanelX + up.x * midPanelY,
+            forward.y * 0.9f + right.y * midPanelX + up.y * midPanelY,
+            forward.z * 0.9f + right.z * midPanelX + up.z * midPanelY,
+        ).normalize()
+        val denom = rayDir.x * forward.x + rayDir.y * forward.y + rayDir.z * forward.z
+        if (denom < 0.01f) {
+            cutStatus = "画线位置无效，请重画"
+            return
+        }
+        // nearUnit 是模型近面距离/缩放；夹在合理范围，避免裁切后的离群点把深度拉远
+        val nearDistance = (placement.nearUnit * placement.scale * zoom)
+            .takeIf { it.isFinite() && it > 0.1f } ?: 1.2f
+        val depth = nearDistance.coerceIn(0.8f, 4f) + 0.35f
+        val t = depth / denom
 
         // 面板空间法向转世界
         val worldNormal = Vector3(
@@ -309,9 +306,9 @@ private fun ModelStage(model: SplatModel) {
             right.z * nx - up.z * ny,
         ).normalize()
         val worldPoint = Vector3(
-            center.x + worldNormal.x * offset,
-            center.y + worldNormal.y * offset,
-            center.z + worldNormal.z * offset,
+            eye.x + rayDir.x * t,
+            eye.y + rayDir.y * t,
+            eye.z + rayDir.z * t,
         )
 
         // 世界平面转模型本地坐标（服务端要求模型坐标系）
@@ -740,11 +737,28 @@ private fun CutPanel(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (ready && !busy) {
+                val s0 = start
+                val e0 = end
+                val dx = (e0?.x ?: 0f) - (s0?.x ?: 0f)
+                val dy = (e0?.y ?: 0f) - (s0?.y ?: 0f)
+                val horizontal = abs(dx) > abs(dy) * 1.5f
+                val vertical = abs(dy) > abs(dx) * 1.5f
+                fun keepLabel(keep: Boolean): String = when {
+                    horizontal -> {
+                        val pointsUp = dx > 0f
+                        if (keep == pointsUp) "保留上方" else "保留下方"
+                    }
+                    vertical -> {
+                        val pointsRight = dy > 0f
+                        if (keep == pointsRight) "保留右侧" else "保留左侧"
+                    }
+                    else -> if (keep) "保留这一侧" else "反向保留"
+                }
                 Button(onClick = { onApply(start!!, end!!, true) }) {
-                    Text("保留这一侧", fontSize = 20.sp)
+                    Text(keepLabel(true), fontSize = 20.sp)
                 }
                 Button(onClick = { onApply(start!!, end!!, false) }) {
-                    Text("反向保留", fontSize = 20.sp)
+                    Text(keepLabel(false), fontSize = 20.sp)
                 }
                 Button(onClick = {
                     start = null
