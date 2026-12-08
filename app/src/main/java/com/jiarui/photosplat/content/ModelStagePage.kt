@@ -4,41 +4,25 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.util.Log
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.jiarui.photosplat.data.AppAnchor
 import com.jiarui.photosplat.data.CutRequest
-import com.jiarui.photosplat.data.CutSession
 import com.jiarui.photosplat.data.ModelSelection
-import com.jiarui.photosplat.data.SharpClient
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
 import com.pico.spatial.core.ecs.CollisionComponent
@@ -46,18 +30,11 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.GaussianSplattingComponent
 import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.LoadType
-import com.pico.spatial.core.ecs.ModelComponent
-import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.resource.GaussianSplattingResource
-import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MeshInstancesResource
-import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.ecs.resource.ShapeResource
-import com.pico.spatial.core.ecs.resource.TextureResource
-import com.pico.spatial.core.ecs.resource.UnlitMaterial
-import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Transform
@@ -65,8 +42,6 @@ import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.tracking.hand.HandJoint
 import com.pico.spatial.tracking.hand.HandTrackingProvider
 import com.pico.spatial.tracking.hmd.HMDTrackingProvider
-import com.pico.spatial.ui.design.Button
-import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialTransformGesture
@@ -74,9 +49,7 @@ import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import java.io.File
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -114,16 +87,6 @@ private class PickupState {
     var revealCenter = Vector3.ZERO
     var lastDiag = 0L
 }
-
-/** 照片上的一颗粒子：初始位置在照片平面，飞到掌心附近。 */
-private class PhotoDot(
-    val bucket: Int,
-    val id: String,
-    val start: Vector3,
-    val scatter: Vector3,
-    val delay: Float,
-    var resIndex: Int = -1,
-)
 
 @Composable
 fun ModelStagePage(bundle: Bundle?) {
@@ -793,143 +756,22 @@ private fun ModelStage(model: SplatModel) {
                 }
 
                 if (thumb != null && pickup.card == null) {
-                    val aspect = thumb.width.toFloat() / maxOf(1, thumb.height)
-                    val cardH = 0.30f
-                    val cardW = (cardH * aspect).coerceIn(0.12f, 0.52f)
-                    val texture = TextureResource.create(thumb)
-                    val material = UnlitMaterial.create().apply {
-                        setBaseColorTexture(texture)
-                        // 照片卡片可能从两面看，关闭背面剔除
-                        setCullingMode(MaterialCullingMode.NONE)
-                    }
-                    val card = ModelEntity(MeshResource.createPlane(cardW, cardH), material)
-                    // 放在坐姿也够得到的位置：胸口高度、前方 0.7m
                     val cardPos = Vector3(eye.x, eye.y - 0.15f, eye.z - 0.7f)
-                    card.components[TransformComponent::class.java]?.apply {
-                        setPosition(cardPos)
-                        setQuaternion(EulerAngles(0f, yaw, 0f).toQuat())
-                    }
-                    // 白色底板：贴图异常时也能看到卡片位置
-                    val backMat = UnlitMaterial.create().apply {
-                        setBaseColor(Color4(0.92f, 0.92f, 0.95f, 1f))
-                    }
-                    val back = ModelEntity(
-                        MeshResource.createPlane(cardW + 0.03f, cardH + 0.03f),
-                        backMat,
-                    )
-                    back.components[TransformComponent::class.java]?.apply {
-                        setPosition(Vector3(cardPos.x, cardPos.y, cardPos.z - 0.005f))
-                        setQuaternion(EulerAngles(0f, yaw, 0f).toQuat())
-                    }
-                    content.addEntity(back)
-                    content.addEntity(card)
-                    pickup.card = card
-                    pickup.cardBack = back
-                    pickup.cardCenter = cardPos
-                    pickup.cardHalfW = cardW * 0.5f
-                    pickup.cardHalfH = cardH * 0.5f
-                    val cardQ = EulerAngles(0f, yaw, 0f).toQuat()
-                    pickup.cardRight = cardQ.rotateVector(Vector3(1f, 0f, 0f))
-                    pickup.cardUp = cardQ.rotateVector(Vector3(0f, 1f, 0f))
-                    pickup.cardNormal = cardQ.rotateVector(Vector3(0f, 0f, 1f))
-                    val cb = runCatching { card.getVisualBounds(null) }.getOrNull()
-                    Log.i(
-                        TAG,
-                        "card bounds center=${cb?.center} half=${cb?.halfExtent} " +
-                            "pos=$cardPos size=${cardW}x${cardH}",
-                    )
-
-                    // 照片按网格采样成 ~1000 个像素点，按颜色分桶后用实例化网格渲染
-                    val imgAspect = thumb.width.toFloat() / maxOf(1, thumb.height)
-                    val rows = sqrt(420f / imgAspect).roundToInt().coerceIn(12, 28)
-                    val cols = (rows * imgAspect).roundToInt().coerceIn(16, 64)
-                    val q = EulerAngles(0f, yaw, 0f).toQuat()
-                    val right = q.rotateVector(Vector3(1f, 0f, 0f))
-                    val up = q.rotateVector(Vector3(0f, 1f, 0f))
-                    val halfW = pickup.cardHalfW
-                    val halfH = pickup.cardHalfH
-                    val sums = FloatArray(27 * 3)
-                    val counts = IntArray(27)
-                    val dots = ArrayList<PhotoDot>(rows * cols)
-                    for (row in 0 until rows) {
-                        for (col in 0 until cols) {
-                            val u = (col + 0.5f) / cols
-                            val v = (row + 0.5f) / rows
-                            val px = (u * (thumb.width - 1)).toInt()
-                            val py = (v * (thumb.height - 1)).toInt()
-                            val c = thumb.getPixel(px, py)
-                            val rf = android.graphics.Color.red(c) / 255f
-                            val gf = android.graphics.Color.green(c) / 255f
-                            val bf = android.graphics.Color.blue(c) / 255f
-                            val bucket = (rf * 2.999f).toInt() * 9 +
-                                (gf * 2.999f).toInt() * 3 +
-                                (bf * 2.999f).toInt()
-                            sums[bucket * 3] += rf
-                            sums[bucket * 3 + 1] += gf
-                            sums[bucket * 3 + 2] += bf
-                            counts[bucket]++
-                            val lx = (u - 0.5f) * 2f
-                            val ly = (0.5f - v) * 2f
-                            val start = Vector3(
-                                cardPos.x + right.x * lx * halfW + up.x * ly * halfH,
-                                cardPos.y + right.y * lx * halfW + up.y * ly * halfH,
-                                cardPos.z + right.z * lx * halfW + up.z * ly * halfH,
-                            )
-                            dots += PhotoDot(
-                                bucket = bucket,
-                                id = "p${dots.size}",
-                                start = start,
-                                scatter = Vector3(
-                                    Random.nextFloat() * 0.05f - 0.025f,
-                                    Random.nextFloat() * 0.05f - 0.025f,
-                                    Random.nextFloat() * 0.05f - 0.025f,
-                                ),
-                                delay = Random.nextFloat() * 0.35f,
-                            )
-                        }
-                    }
-                    // 用小方块当像素点：2.4mm，三角形数远少于球体，1000 个也不卡
-                    val dotMesh = MeshResource.createBox(Vector3(0.0024f))
-                    val resources = ArrayList<MeshInstancesResource>()
-                    val entities = ArrayList<Entity>()
-                    for (b in 0 until 27) {
-                        if (counts[b] == 0) continue
-                        val resIndex = resources.size
-                        val members = dots.filter { it.bucket == b }
-                        members.forEach { it.resIndex = resIndex }
-                        val list = members.map {
-                            MeshInstancesResource.Instance(
-                                it.id,
-                                Transform(
-                                    it.start,
-                                    EulerAngles(0f, 0f, 0f),
-                                    Vector3(1f, 1f, 1f),
-                                ),
-                            )
-                        }
-                        val res = MeshInstancesResource.create("dots$b", list)
-                        val n = counts[b].toFloat()
-                        val mat = UnlitMaterial.create().apply {
-                            setBaseColor(
-                                Color4(
-                                    0.25f + 0.75f * sums[b * 3] / n,
-                                    0.25f + 0.75f * sums[b * 3 + 1] / n,
-                                    0.25f + 0.75f * sums[b * 3 + 2] / n,
-                                    1f,
-                                )
-                            )
-                        }
-                        val e = ModelEntity(dotMesh, mat)
-                        e.components[ModelComponent::class.java]!!.meshInstances = res
-                        e.enabled = false
-                        content.addEntity(e)
-                        resources += res
-                        entities += e
-                    }
-                    pickup.resources = resources
-                    pickup.particleEntities = entities
-                    pickup.dots = dots
-                    Log.i(TAG, "${model.id} pickup card ready ${thumb.width}x${thumb.height} dots=${dots.size}")
+                    val assets = createPickupAssets(thumb, cardPos, yaw)
+                    content.addEntity(assets.cardBack)
+                    content.addEntity(assets.card)
+                    assets.particles.forEach { content.addEntity(it) }
+                    pickup.card = assets.card
+                    pickup.cardBack = assets.cardBack
+                    pickup.particleEntities = assets.particles
+                    pickup.resources = assets.resources
+                    pickup.dots = assets.dots
+                    pickup.cardCenter = assets.cardCenter
+                    pickup.cardHalfW = assets.cardHalfW
+                    pickup.cardHalfH = assets.cardHalfH
+                    pickup.cardRight = assets.cardRight
+                    pickup.cardUp = assets.cardUp
+                    pickup.cardNormal = assets.cardNormal
                 }
             }
 
