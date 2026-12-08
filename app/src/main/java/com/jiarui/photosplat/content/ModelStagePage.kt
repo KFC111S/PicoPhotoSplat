@@ -305,14 +305,11 @@ private fun ModelStage(model: SplatModel) {
                 node.components[GaussianSplattingComponent::class.java] = splat
                 content.addEntity(node)
 
-                val pose = awaitHeadPose(hmd)
-                if (pose != null) {
-                    // 只用一次水平朝向，不做持续跟随；高度压到胸口，锚在站立点而不是眼睛点
-                    eye = Vector3(pose.position.x, pose.position.y - 0.3f, pose.position.z)
-                    yaw = pose.rotation.toEulerAngles().yaw
-                } else {
-                    Log.w(TAG, "${model.id} no hmd pose, using default eye")
-                }
+                // 固定以 Stage 启动时的初始位置为锚点：Stage 原点在用户脚下、-Z 为初始朝向。
+                // 不再在资源加载完成时读头位，避免用户在加载过程中移动/转头导致模型跳到别处。
+                eye = Vector3(0f, 1.1f, 0f)
+                yaw = 0f
+                Log.i(TAG, "${model.id} fixed anchor eye=$eye yaw=$yaw")
 
                 val bounds = runCatching { node.getVisualBounds(null) }.getOrNull()
                 val size = bounds?.size ?: Vector3.ZERO
