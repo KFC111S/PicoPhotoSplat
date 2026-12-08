@@ -590,141 +590,76 @@ private fun ModelStage(model: SplatModel) {
             },
         attachments = {
             AttachmentPanel(id = PANEL_ID) {
-                Column(
-                    modifier = Modifier
-                        .background(Color(0xCC17171B), RoundedCornerShape(24.dp))
-                        .padding(horizontal = 28.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x22FFFFFF))
-                            .pointerInput(revealed) {
-                                if (!revealed) return@pointerInput
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
-                                    // 单帧位移限幅，手部追踪跳点时面板不会乱飞
-                                    val dx = dragAmount.x.pxToMeters(density, converter)
-                                        .coerceIn(-0.03f, 0.03f)
-                                    val dy = dragAmount.y.pxToMeters(density, converter)
-                                        .coerceIn(-0.03f, 0.03f)
-                                    panelDragX = (panelDragX + dx).coerceIn(-0.9f, 0.9f)
-                                    panelDragY = (panelDragY - dy).coerceIn(-0.7f, 0.7f)
-                                    applyTransform()
-                                }
+                StagePanel(
+                    title = model.title,
+                    subtitle = model.subtitle,
+                    gaussianCount = model.gaussianCount,
+                    revealed = revealed,
+                    handHint = handHint,
+                    status = status,
+                    canCut = model.fromStorage,
+                    onZoomIn = {
+                        zoom = (zoom * 1.25f).coerceAtMost(2.5f)
+                        applyTransform()
+                    },
+                    onZoomOut = {
+                        zoom = (zoom / 1.25f).coerceAtLeast(0.2f)
+                        applyTransform()
+                    },
+                    onReset = {
+                        zoom = 1f
+                        userOffset = Vector3.ZERO
+                        userRotation = Quat.identity()
+                        panelDragX = 0f
+                        panelDragY = 0f
+                        applyTransform()
+                    },
+                    onCut = {
+                        val id = cutJobId()
+                        if (id == null) {
+                            status = "示例模型不支持裁切"
+                        } else {
+                            CutRequest.request(id)
+                            ModelSelection.stageOpen = false
+                            scope.launch {
+                                runCatching { navigator.restoreWindowContainer() }
+                                runCatching { navigator.closeStage() }
+                                navigator.openWindowContainer(
+                                    SplatCatalog.UPLOAD_CONTAINER_ID,
+                                    "upload",
+                                    null,
+                                )
                             }
-                            .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Text("≡ 拖动面板", fontSize = 16.sp, color = Color(0x99FFFFFF))
-                    }
-                    Text(model.title, fontSize = 40.sp, color = Color.White)
-                    Text(
-                        "${model.subtitle} · ${model.gaussianCount} 高斯点",
-                        fontSize = 22.sp,
-                        color = Color(0xB3FFFFFF),
-                    )
-                    if (revealed) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { zoom = (zoom / 1.25f).coerceAtLeast(0.2f); applyTransform() }) {
-                            Text("缩小", fontSize = 20.sp)
                         }
-                        Button(onClick = { zoom = (zoom * 1.25f).coerceAtMost(2.5f); applyTransform() }) {
-                            Text("放大", fontSize = 20.sp)
-                        }
-                        Button(onClick = {
+                    },
+                    onRecenter = {
+                        scope.launch {
+                            val pose = awaitHeadPose(hmd) ?: return@launch
+                            eye = Vector3(pose.position.x, pose.position.y - 0.3f, pose.position.z)
+                            yaw = pose.rotation.toEulerAngles().yaw
                             zoom = 1f
                             userOffset = Vector3.ZERO
                             userRotation = Quat.identity()
                             panelDragX = 0f
                             panelDragY = 0f
                             applyTransform()
-                        }) {
-                            Text("复位", fontSize = 20.sp)
+                            Log.i(TAG, "recenter eye=$eye yaw=$yaw")
                         }
-                        if (model.fromStorage) {
-                            Button(onClick = {
-                                val id = cutJobId()
-                                if (id == null) {
-                                    status = "示例模型不支持裁切"
-                                } else {
-                                    // 切割画布放到「生成」窗口：和原图/切割结果/AI 改图在同一页
-                                    CutRequest.request(id)
-                                    ModelSelection.stageOpen = false
-                                    scope.launch {
-                                        // 退出 Stage 前恢复被最小化的画廊窗口
-                                        runCatching { navigator.restoreWindowContainer() }
-                                        runCatching { navigator.closeStage() }
-                                        navigator.openWindowContainer(
-                                            SplatCatalog.UPLOAD_CONTAINER_ID,
-                                            "upload",
-                                            null,
-                                        )
-                                    }
-                                }
-                            }) {
-                                Text("切割", fontSize = 20.sp)
-                            }
+                    },
+                    onExit = {
+                        ModelSelection.stageOpen = false
+                        scope.launch {
+                            runCatching { navigator.restoreWindowContainer() }
+                            navigator.closeStage()
                         }
-                        Button(onClick = {
-                            scope.launch {
-                                val pose = awaitHeadPose(hmd) ?: return@launch
-                                eye = Vector3(pose.position.x, pose.position.y - 0.3f, pose.position.z)
-                                yaw = pose.rotation.toEulerAngles().yaw
-                                zoom = 1f
-                                userOffset = Vector3.ZERO
-                                userRotation = Quat.identity()
-                                panelDragX = 0f
-                                panelDragY = 0f
-                                applyTransform()
-                                Log.i(TAG, "recenter eye=$eye yaw=$yaw")
-                            }
-                        }) {
-                            Text("重新定位", fontSize = 20.sp)
-                        }
-                        Button(onClick = {
-                            ModelSelection.stageOpen = false
-                            scope.launch {
-                                runCatching { navigator.restoreWindowContainer() }
-                                navigator.closeStage()
-                            }
-                        }) {
-                            Text("退出", fontSize = 20.sp)
-                        }
-                    }
-                    Text(
-                        "模型可拖动/双手缩放，不可旋转 · 拖动手柄移动面板",
-                        fontSize = 18.sp,
-                        color = Color(0x99FFFFFF),
-                    )
-                    } else {
-                        Text(handHint, fontSize = 22.sp, color = Color(0xFFFFE0A3))
-                        Text(
-                            "捏住照片后手不要松开；粒子到手心后张开手",
-                            fontSize = 18.sp,
-                            color = Color(0x99FFFFFF),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(onClick = { showDirectly() }) {
-                                Text("直接显示", fontSize = 20.sp)
-                            }
-                            Button(onClick = {
-                                ModelSelection.stageOpen = false
-                                scope.launch {
-                                    runCatching { navigator.restoreWindowContainer() }
-                                    navigator.closeStage()
-                                }
-                            }) {
-                                Text("退出", fontSize = 20.sp)
-                            }
-                        }
-                    }
-                    if (status.isNotEmpty()) {
-                        Text(status, fontSize = 20.sp, color = Color(0xCCFFFFFF))
-                    }
-                }
+                    },
+                    onShowDirectly = { showDirectly() },
+                    onPanelDrag = { dx, dy ->
+                        panelDragX = (panelDragX + dx).coerceIn(-0.9f, 0.9f)
+                        panelDragY = (panelDragY + dy).coerceIn(-0.7f, 0.7f)
+                        applyTransform()
+                    },
+                )
             }
 
         },
