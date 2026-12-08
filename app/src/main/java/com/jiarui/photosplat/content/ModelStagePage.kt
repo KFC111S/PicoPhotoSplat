@@ -78,6 +78,8 @@ private class PickupState {
     var tick = 0
     var pinchStart = 0L
     var lastHand = 0L
+    /** 必须先松开手再重新捏合，避免点击"在空间中打开"时残留的捏合直接触发。 */
+    var armed = false
     var revealStart = 0L
     var revealFrom = Vector3.ZERO
     var revealPos = Vector3.ZERO
@@ -261,6 +263,7 @@ private fun ModelStage(model: SplatModel) {
 
     fun cancelPickup() {
         pickup.phase = PickupPhase.CARD
+        pickup.armed = false
         pickup.card?.enabled = true
         pickup.cardBack?.enabled = true
         pickup.particleEntities.forEach { it.enabled = false }
@@ -396,10 +399,13 @@ private fun ModelStage(model: SplatModel) {
                             val ly = dx * st.cardUp.x + dy * st.cardUp.y + dz * st.cardUp.z
                             val lz = dx * st.cardNormal.x + dy * st.cardNormal.y +
                                 dz * st.cardNormal.z
-                            val onCard = abs(lx) < st.cardHalfW + 0.12f &&
-                                abs(ly) < st.cardHalfH + 0.12f &&
-                                abs(lz) < 0.22f
-                            if (gap < 0.035f && onCard) {
+                            val onCard = abs(lx) < st.cardHalfW + 0.05f &&
+                                abs(ly) < st.cardHalfH + 0.05f &&
+                                lz > -0.08f && lz < 0.15f
+                            // 手先张开过一次才允许触发（避免点击窗口时的捏合残留）
+                            if (gap > 0.05f) st.armed = true
+                            if (st.armed && gap < 0.035f && onCard) {
+                                st.armed = false
                                 st.phase = PickupPhase.TRANSFER
                                 st.pinchStart = now
                                 st.card?.enabled = false
