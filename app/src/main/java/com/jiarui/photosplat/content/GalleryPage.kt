@@ -118,20 +118,25 @@ fun GalleryPage() {
         ) {
             Column {
                 Text(
-                    text = "PhotoSplat 空间画廊",
+                    text = "拾境工作台",
                     fontSize = 44.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.labelPrimary,
                 )
                 Text(
-                    text = "照片 → SHARP 重建 → 在空间中 3D 查看",
+                    text = "图片 → 高斯场景 → 手势裁切 → AI 再创作",
                     fontSize = 24.sp,
                     color = colors.labelSecondary,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = {
-                    navigator.openWindowContainer(SplatCatalog.UPLOAD_CONTAINER_ID, "upload", null)
+                    scope.launch {
+                        // 先退出 Full Space 的模型 Stage，回到 Shared Space，
+                        // 否则 PICO 系统界面会被 Full Space 挡住。
+                        runCatching { navigator.closeStage() }
+                        navigator.openWindowContainer(SplatCatalog.UPLOAD_CONTAINER_ID, "upload", null)
+                    }
                 }) {
                     Text("生成", fontSize = 22.sp)
                 }
@@ -139,6 +144,7 @@ fun GalleryPage() {
                     scope.launch {
                         // 先切 Full Space（手势需要），等空间切换完成再开窗口，
                         // 否则 WebView 会在切换过程中加载导致视频初始化失败。
+                        runCatching { navigator.closeStage() }
                         navigator.openStage(SplatCatalog.AMBIENT_STAGE_ID, StageStyle.Mixed)
                         com.jiarui.photosplat.data.SpaceMode.enter()
                         delay(1500)

@@ -15,6 +15,8 @@ data class SplatModel(
     val thumbAsset: String,
     val gaussianCount: String,
     val fromStorage: Boolean = false,
+    /** 源数据是 OpenCV 坐标（y 向下），渲染前需要翻转 y。 */
+    val yDown: Boolean = false,
     /** 本地生成模型的缩略图文件（绝对路径）；为空时回退到 assets 的 [thumbAsset]。 */
     val thumbFile: String? = null,
 )
@@ -61,12 +63,12 @@ object SplatCatalog {
             gaussianCount = "100 万",
         ),
         SplatModel(
-            id = "lake",
-            title = "湖畔天际线",
-            subtitle = "城市建筑与水面倒影",
-            assetPath = "gallery/lake.spz",
-            thumbAsset = "gallery/lake.jpg",
-            gaussianCount = "104 万",
+            id = "desert",
+            title = "沙岩遗迹",
+            subtitle = "最新上传 · SHARP 重建",
+            assetPath = "gallery/desert.spz",
+            thumbAsset = "gallery/desert.jpg",
+            gaussianCount = "100 万",
         ),
     )
 

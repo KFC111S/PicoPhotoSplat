@@ -163,3 +163,31 @@ B 站会把移动 WebView 302 到 m 站。解决办法：
 - 画廊缩略图按最长边 512 采样解码，避免 4K 截图解码卡顿
 - 打开本地模型仍走 `modelPath` + `LoadType.FROM_STORAGE`
 - 画廊每 3s 扫描一次目录，生成完成后无需重启应用即可看到新卡片
+
+## 十二、2026-12-08：定稿方案与工作台方向
+
+### 产品定稿
+- 名称改为「拾境工作台」：图片 → 高斯场景 → 手势裁切保留区域 → 描述/参考图 AI 融合 → 新高斯场景 → 保存项目与版本
+- 长期方向：MR 世界模型创作平台；近期定位：空间草稿工具
+
+### 服务端已具备（Tools/api_server.py）
+- `POST /v1/generate` 图片 → SHARP；`GET /v1/status/<id>`；`GET /v1/models/<id>_core.ply`
+- `POST /v1/cut`：按轴或平面裁切模型，支持 keep_positive / reset
+- `POST /v1/edit`：prompt + strength 改图，返回 new_id 和 edited_url，并把改图自动排进 SHARP 生成队列
+- `POST /v1/recut`：基于最近模型重新裁切
+- 启动器：`C:\Users\MirageLab\Desktop\启动SHARP服务器.exe`（PyInstaller 打包，内部调用 `F:\Tools\envs\sharp\Scripts\python.exe`）
+- WLAN 已是静态地址 `192.168.5.61`（Dhcp=Disabled），头显已可访问 `/v1/health`
+
+### 本轮应用改动
+- 全局改名「拾境工作台」，画廊副标题改为图片→场景→裁切→AI 再创作
+- 「生成」和「浏览器」按钮先 `closeStage()` 回 Shared Space，避免 Full Space 挡住 PICO 系统界面
+- 画廊示例模型：湖畔天际线 → 沙岩遗迹（用户网页上传，服务器 job `c76a79d4`，`_core.ply` 1M 点 → `desert.spz` 13.5MB；缩略图取上传原图中心裁切）
+  - 转换命令：`npx @playcanvas/splat-transform c76a79d4_core.ply --filter-nan desert.spz`
+- `SplatModel.yDown` 用于显式标记 OpenCV（y 下）来源；内置 spz 已由加载器转成 y 上，生成 PLY 仍走 `fromStorage` 翻转
+
+### 待做（按定稿流程）
+1. 3D 查看从 Stage 迁到 Volumetric WindowContainer，彻底不离开 Shared Space
+2. 裁切 UI：在模型上定义平面/轴，调 `/v1/cut`，预览保留/删除与撤销
+3. 描述输入 + 参考图 → `/v1/edit` → 预览改图 → 生成新场景
+4. 项目/版本存储：素材、裁切、prompt、场景版本，可对比/回退
+5. 语音输入、跨应用取图

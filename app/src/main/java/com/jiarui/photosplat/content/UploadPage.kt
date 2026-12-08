@@ -130,7 +130,7 @@ fun UploadPage() {
         modifier = Modifier.fillMaxSize().background(Color(0xFF111114)).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("照片 → 高斯模型", fontSize = 36.sp, color = Color.White)
+        Text("拾境工作台 · 生成", fontSize = 36.sp, color = Color.White)
         Text(status, fontSize = 18.sp, color = Color(0xFF8CE0A0))
 
         preview?.let { bmp ->

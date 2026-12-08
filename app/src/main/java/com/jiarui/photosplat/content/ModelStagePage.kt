@@ -139,7 +139,7 @@ private fun ModelStage(model: SplatModel) {
         // 数据朝向不一定一致（生成的模型 z 为正、内置 spz 为负），
         // 先按中心 z 的符号决定是否翻转 z；SHARP PLY 是 OpenCV（y 向下），内置 spz 已是 y 向上
         val zSign = if (placement.center.z >= 0f) -1f else 1f
-        val ySign = if (model.fromStorage) -1f else 1f
+        val ySign = if (model.fromStorage || model.yDown) -1f else 1f
         val scaleVec = Vector3(s, s * ySign, s * zSign)
         val fullQ = (userRotation * baseQ).normalize()
 
@@ -345,7 +345,7 @@ private fun ModelStage(model: SplatModel) {
                 val baseQ = EulerAngles(0f, yaw, 0f).toQuat()
                 val forward = baseQ.rotateVector(Vector3(0f, 0f, -1f))
                 val zSign = if (center.z >= 0f) -1f else 1f
-                val ySign = if (model.fromStorage) -1f else 1f
+                val ySign = if (model.fromStorage || model.yDown) -1f else 1f
                 node.components[TransformComponent::class.java]?.apply {
                     setQuaternion(baseQ)
                     setScaleVector(Vector3(scale, scale * ySign, scale * zSign))
