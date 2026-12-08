@@ -78,7 +78,9 @@ object SplatCatalog {
     fun generatedModels(context: Context): List<SplatModel> {
         val dir = File(context.filesDir, "models")
         val files = dir.listFiles { file ->
-            file.isFile && (file.extension.equals("ply", true) || file.extension.equals("spz", true))
+            file.isFile &&
+                !file.nameWithoutExtension.endsWith("_cut") &&
+                (file.extension.equals("ply", true) || file.extension.equals("spz", true))
         } ?: return emptyList()
 
         val formatter = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
