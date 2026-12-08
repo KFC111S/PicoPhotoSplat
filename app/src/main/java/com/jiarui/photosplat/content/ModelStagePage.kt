@@ -653,34 +653,39 @@ private fun ModelStage(model: SplatModel) {
                 // Stage 的原点/朝向是"打开 Stage 那一刻"的头位；用户转头后再打开，
                 // 照片和模型会跟着新朝向走。这里换算回应用刚启动时的头位，
                 // 保证每次都在应用一开始的位置出现。
-                // Stage 刚打开时 HMD 位姿可能还是 0，等一下再换算
-                var stagePose = hmd.latestData.hmdPose
-                var waited = 0
-                while (stagePose.position == Vector3.ZERO && waited < 40) {
-                    delay(50)
-                    stagePose = hmd.latestData.hmdPose
-                    waited++
+                // 默认窗口就在应用启动位置（用户前方约 1.75m）。
+                // 把窗口中心从窗口坐标空间换算到 Stage 坐标空间，
+                // 沿窗口法线往用户方向退 1.75m 就是应用启动时的站位。
+                val windowRoot = AppAnchor.windowRoot
+                val stageRoot = pickup.root ?: Entity().also {
+                    content.addEntity(it)
+                    pickup.root = it
                 }
-                // 第一次打开 Stage 时把当时的位置/朝向固定成锚点：
-                // Shared Space 里 HMD 位姿是 0，只能在 Stage 里采。
-                if (!AppAnchor.ready && stagePose.position != Vector3.ZERO) {
-                    AppAnchor.set(stagePose.position, stagePose.rotation.toEulerAngles().yaw)
+                var anchored = false
+                if (windowRoot != null) {
+                    runCatching {
+                        val winPos = stageRoot.convertPositionFrom(Vector3.ZERO, windowRoot)
+                        val winQ = stageRoot.convertRotationFrom(Quat.identity(), windowRoot)
+                        val normal = winQ.rotateVector(Vector3(0f, 0f, 1f))
+                        val launch = Vector3(
+                            winPos.x + normal.x * 1.75f,
+                            winPos.y,
+                            winPos.z + normal.z * 1.75f,
+                        )
+                        // 窗口坐标系的 y 和 Stage 地面基准不一致，高度固定用 1.1m
+                        eye = Vector3(launch.x, 1.1f, launch.z)
+                        yaw = winQ.toEulerAngles().yaw
+                        anchored = true
+                        Log.i(TAG, "anchor from window win=$winPos launch=$launch yaw=$yaw")
+                    }.onFailure {
+                        Log.w(TAG, "window anchor failed: ${it.message}")
+                    }
                 }
-                val anchorPos = AppAnchor.position
-                val anchorYaw = AppAnchor.yaw
-                if (anchorPos != null && anchorYaw != null && stagePose.position != Vector3.ZERO) {
-                    val stageYaw = stagePose.rotation.toEulerAngles().yaw
-                    val dx = anchorPos.x - stagePose.position.x
-                    val dz = anchorPos.z - stagePose.position.z
-                    val c = kotlin.math.cos(-stageYaw)
-                    val s = kotlin.math.sin(-stageYaw)
-                    eye = Vector3(dx * c - dz * s, 1.1f, dx * s + dz * c)
-                    yaw = anchorYaw - stageYaw
-                } else {
+                if (!anchored) {
                     eye = Vector3(0f, 1.1f, 0f)
                     yaw = 0f
                 }
-                Log.i(TAG, "${model.id} anchor eye=$eye yaw=$yaw stage=${stagePose.position}")
+                Log.i(TAG, "${model.id} anchor eye=$eye yaw=$yaw")
 
                 val bounds = runCatching { node.getVisualBounds(null) }.getOrNull()
                 val size = bounds?.size ?: Vector3.ZERO

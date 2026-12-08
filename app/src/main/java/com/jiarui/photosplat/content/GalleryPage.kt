@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,12 +37,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jiarui.photosplat.data.AppAnchor
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import com.pico.spatial.ui.platform.containers.StageStyle
 import kotlinx.coroutines.delay
@@ -127,6 +130,7 @@ fun GalleryPage() {
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -221,6 +225,17 @@ fun GalleryPage() {
             text = "点击模型进入沉浸查看：单指捏合拖动、双手捏合缩放/旋转，画廊窗口保持打开。",
             fontSize = 20.sp,
             color = colors.labelTertiary,
+        )
+    }
+        // 1dp 的 SpatialView 只为拿到窗口的坐标空间：
+        // 默认窗口在应用启动位置，换算到 Stage 后就是照片应该出现的地方
+        SpatialView(
+            modifier = Modifier.size(1.dp).align(Alignment.Center),
+            initial = { content, _ ->
+                val root = com.pico.spatial.core.ecs.Entity()
+                content.addEntity(root)
+                AppAnchor.setWindowRoot(root)
+            },
         )
     }
 }
