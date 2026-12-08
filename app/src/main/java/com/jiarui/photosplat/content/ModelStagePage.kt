@@ -122,7 +122,6 @@ private fun ModelStage(model: SplatModel) {
     // 控制面板偏移（右/上，米）；默认关闭模型手势，避免误触选中模型
     var panelDragX by remember(model.id) { mutableFloatStateOf(0f) }
     var panelDragY by remember(model.id) { mutableFloatStateOf(0f) }
-    var modelGestures by remember(model.id) { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         hmd.start()
@@ -202,8 +201,7 @@ private fun ModelStage(model: SplatModel) {
     SpatialView(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(entity, modelGestures) {
-                if (!modelGestures) return@pointerInput
+            .pointerInput(entity) {
                 val target = entity ?: return@pointerInput
                 detectSpatialTransformGesture(
                     context = context,
@@ -229,10 +227,7 @@ private fun ModelStage(model: SplatModel) {
                         zoom = (zoom * value.scaleValue).coerceIn(0.2f, 2.5f)
                         changed = true
                     }
-                    if (value.rotation.degree.isFinite() && value.rotation.degree != 0f) {
-                        userRotation = (value.rotation.toQuaternion() * userRotation).normalize()
-                        changed = true
-                    }
+                    // 按需求：模型允许拖动/缩放，但不做旋转
                     if (changed) applyTransform()
                 }
             },
@@ -303,22 +298,12 @@ private fun ModelStage(model: SplatModel) {
                         }) {
                             Text("重新定位", fontSize = 20.sp)
                         }
-                        Button(onClick = {
-                            modelGestures = !modelGestures
-                            Log.i(TAG, "model gestures=$modelGestures")
-                        }) {
-                            Text(if (modelGestures) "手势:开" else "手势:关", fontSize = 18.sp)
-                        }
                         Button(onClick = { scope.launch { navigator.closeStage() } }) {
                             Text("退出", fontSize = 20.sp)
                         }
                     }
                     Text(
-                        if (modelGestures) {
-                            "模型手势已开：拖动/缩放/旋转 · 拖动手柄移动面板"
-                        } else {
-                            "模型已锁定 · 拖动手柄移动面板；点「手势:关」解锁 3D 交互"
-                        },
+                        "模型可拖动/双手缩放，不可旋转 · 拖动手柄移动面板",
                         fontSize = 18.sp,
                         color = Color(0x99FFFFFF),
                     )
