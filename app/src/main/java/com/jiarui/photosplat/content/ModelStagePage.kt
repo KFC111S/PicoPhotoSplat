@@ -26,9 +26,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -76,6 +78,7 @@ private const val PANEL_ID = "model_panel"
 private const val CUT_PANEL_ID = "cut_panel"
 private const val CUT_PANEL_W = 3200
 private const val CUT_PANEL_H = 2000
+private const val CUT_PANEL_SCALE = 1.35f
 
 /**
  * 与 Unity 版 RemoteModelPoller.ApplyPlacement 一致的摆放参数：
@@ -235,6 +238,7 @@ private fun ModelStage(model: SplatModel) {
         // 画线用的透明面板：放在视线前方 0.9m，切割时启用
         cutPanelEntity?.components[TransformComponent::class.java]?.apply {
             setQuaternion(baseQ)
+            setScaleVector(Vector3(CUT_PANEL_SCALE, CUT_PANEL_SCALE, CUT_PANEL_SCALE))
             setPosition(
                 Vector3(
                     eye.x + forward.x * 0.9f,
@@ -279,8 +283,10 @@ private fun ModelStage(model: SplatModel) {
         val up = baseQ.rotateVector(Vector3(0f, 1f, 0f))
 
         // 画线中点换算到面板物理坐标（米）
-        val midPanelX = ((start.x + end.x) * 0.5f - CUT_PANEL_W * 0.5f).pxToMeters(density, converter)
-        val midPanelY = ((start.y + end.y) * 0.5f - CUT_PANEL_H * 0.5f).pxToMeters(density, converter)
+        val midPanelX = ((start.x + end.x) * 0.5f - CUT_PANEL_W * 0.5f)
+            .pxToMeters(density, converter) * CUT_PANEL_SCALE
+        val midPanelY = ((start.y + end.y) * 0.5f - CUT_PANEL_H * 0.5f)
+            .pxToMeters(density, converter) * CUT_PANEL_SCALE
 
         // 用“视线穿过画线中点”的方式取平面点：落在模型近面附近，
         // 不再用包围盒中心（离群点会把中心拉到模型外，导致只剩一小块壳）。
@@ -691,6 +697,12 @@ private fun CutPanel(
                     }
                 },
         ) {
+            // 轻轻标出画板范围，便于确认画线区域（不挡模型）
+            drawRoundRect(
+                color = Color(0x1AFFFFFF),
+                cornerRadius = CornerRadius(24f, 24f),
+                style = Stroke(width = 3f / CUT_PANEL_SCALE),
+            )
             val s = start
             val e = end
             if (s != null && e != null) {
@@ -698,14 +710,14 @@ private fun CutPanel(
                     color = Color(0x55FF3B30),
                     start = s,
                     end = e,
-                    strokeWidth = 26f,
+                    strokeWidth = 26f / CUT_PANEL_SCALE,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
                     color = Color(0xFFFF5252),
                     start = s,
                     end = e,
-                    strokeWidth = 8f,
+                    strokeWidth = 8f / CUT_PANEL_SCALE,
                     cap = StrokeCap.Round,
                 )
             }
