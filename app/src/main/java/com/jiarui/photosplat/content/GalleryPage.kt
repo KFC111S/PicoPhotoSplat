@@ -68,6 +68,21 @@ fun GalleryPage() {
     }
 
 
+    // 调试入口：-e autoOpenPath <本地 ply 绝对路径> 直接打开某个生成模型
+    val autoPath = remember {
+        (context as? Activity)?.intent?.getStringExtra("autoOpenPath")
+    }
+    LaunchedEffect(autoPath) {
+        if (autoPath.isNullOrBlank()) return@LaunchedEffect
+        delay(1200)
+        val bundle = Bundle().apply {
+            putString("modelPath", autoPath)
+            putString("modelTitle", "我的重建")
+        }
+        ModelSelection.select(bundle)
+        navigator.openStage(SplatCatalog.STAGE_ID, StageStyle.Mixed, bundle)
+    }
+
     // 调试入口：-e autoOpenBrowser true 直接打开浏览器窗口
     val autoBrowser = remember {
         (context as? Activity)?.intent?.getBooleanExtra("autoOpenBrowser", false) ?: false

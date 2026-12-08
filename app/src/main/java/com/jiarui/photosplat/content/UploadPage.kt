@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jiarui.photosplat.data.CutSession
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SharpClient
 import com.jiarui.photosplat.data.SplatCatalog
@@ -51,6 +52,12 @@ fun UploadPage() {
 
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var pickedName by remember { mutableStateOf("") }
+
+    // 最近一次画线切割的结果，供后续图文生图使用
+    val cutPreviewPath = CutSession.previewFile
+    val cutPreview = remember(cutPreviewPath) {
+        cutPreviewPath?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
+    }
     var status by remember { mutableStateOf("选择一张照片，或在浏览器里 OK 截帧后用最新截图") }
     var busy by remember { mutableStateOf(false) }
 
@@ -137,13 +144,31 @@ fun UploadPage() {
         Text("拾境工作台 · 生成", fontSize = 36.sp, color = Color.White)
         Text(status, fontSize = 18.sp, color = Color(0xFF8CE0A0))
 
-        preview?.let { bmp ->
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().size(220.dp),
-            )
+        if (preview != null || cutPreview != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                preview?.let { bmp ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("原图", fontSize = 16.sp, color = Color(0xFFB0B0B8))
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "原图",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(180.dp),
+                        )
+                    }
+                }
+                cutPreview?.let { bmp ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("切割结果 · AI 改图素材", fontSize = 16.sp, color = Color(0xFF8CE0A0))
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "切割结果",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(180.dp),
+                        )
+                    }
+                }
+            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -2,9 +2,11 @@ package com.jiarui.photosplat.content
 
 import android.os.Bundle
 import android.util.Log
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,16 +22,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jiarui.photosplat.data.CutSession
 import com.jiarui.photosplat.data.ModelSelection
+import com.jiarui.photosplat.data.SharpClient
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
 import com.pico.spatial.core.ecs.CollisionComponent
@@ -55,6 +65,7 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.PhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -62,6 +73,9 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "PhotoSplat"
 private const val PANEL_ID = "model_panel"
+private const val CUT_PANEL_ID = "cut_panel"
+private const val CUT_PANEL_W = 1600
+private const val CUT_PANEL_H = 1000
 
 /**
  * 与 Unity 版 RemoteModelPoller.ApplyPlacement 一致的摆放参数：
@@ -135,6 +149,11 @@ private fun ModelStage(model: SplatModel) {
     // 控制面板偏移（右/上，米）；默认关闭模型手势，避免误触选中模型
     var panelDragX by remember(model.id) { mutableFloatStateOf(0f) }
     var panelDragY by remember(model.id) { mutableFloatStateOf(0f) }
+    // 画线切割
+    var cutPanelEntity by remember(model.id) { mutableStateOf<Entity?>(null) }
+    var cutMode by remember(model.id) { mutableStateOf(false) }
+    var cutBusy by remember(model.id) { mutableStateOf(false) }
+    var cutStatus by remember(model.id) { mutableStateOf("") }
 
     DisposableEffect(Unit) {
         hmd.start()
@@ -145,6 +164,8 @@ private fun ModelStage(model: SplatModel) {
             // 面板也是我们自己加的实体，不销毁会留在 Stage 里挡住下一个模型
             panelEntity?.destroy()
             panelEntity = null
+            cutPanelEntity?.destroy()
+            cutPanelEntity = null
         }
     }
 
@@ -209,12 +230,189 @@ private fun ModelStage(model: SplatModel) {
                 )
             )
         }
+        panelEntity?.enabled = !cutMode
+
+        // 画线用的透明面板：放在视线前方 0.9m，切割时启用
+        cutPanelEntity?.components[TransformComponent::class.java]?.apply {
+            setQuaternion(baseQ)
+            setPosition(
+                Vector3(
+                    eye.x + forward.x * 0.9f,
+                    eye.y,
+                    eye.z + forward.z * 0.9f,
+                )
+            )
+        }
+        cutPanelEntity?.enabled = cutMode
+    }
+
+    fun cutJobId(): String? {
+        if (!model.fromStorage) return null
+        val name = File(model.assetPath).nameWithoutExtension
+        return name.removeSuffix("_cut").takeIf { it.isNotBlank() }
+    }
+
+    fun submitCut(start: Offset, end: Offset, keepPositive: Boolean) {
+        if (cutBusy) return
+        val id = cutJobId() ?: run {
+            cutStatus = "示例模型不支持裁切"
+            return
+        }
+        val node = entity ?: return
+        val transform = node.components[TransformComponent::class.java] ?: return
+        val bounds = runCatching { node.getVisualBounds(null) }.getOrNull() ?: run {
+            cutStatus = "拿不到模型包围盒"
+            return
+        }
+
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (len < 40f) {
+            cutStatus = "线太短，重新画一条"
+            return
+        }
+
+        // 面板坐标下的线法向（x 右、y 下）
+        val nx = dy / len
+        val ny = -dx / len
+
+        val baseQ = EulerAngles(0f, yaw, 0f).toQuat()
+        val forward = baseQ.rotateVector(Vector3(0f, 0f, -1f))
+        val right = baseQ.rotateVector(Vector3(1f, 0f, 0f))
+        val up = baseQ.rotateVector(Vector3(0f, 1f, 0f))
+
+        // 把模型包围盒中心投影到面板平面，用于让线的位置影响切割偏移
+        val panelPos = Vector3(eye.x + forward.x * 0.9f, eye.y, eye.z + forward.z * 0.9f)
+        val center = bounds.center
+        val toCenter = Vector3(center.x - eye.x, center.y - eye.y, center.z - eye.z)
+        val denom = toCenter.x * forward.x + toCenter.y * forward.y + toCenter.z * forward.z
+        var centerPanelX = 0f
+        var centerPanelY = 0f
+        if (denom > 0.01f) {
+            val t = 0.9f / denom
+            val hitX = eye.x + toCenter.x * t
+            val hitY = eye.y + toCenter.y * t
+            val hitZ = eye.z + toCenter.z * t
+            centerPanelX =
+                (hitX - panelPos.x) * right.x + (hitY - panelPos.y) * right.y + (hitZ - panelPos.z) * right.z
+            centerPanelY =
+                (hitX - panelPos.x) * up.x + (hitY - panelPos.y) * up.y + (hitZ - panelPos.z) * up.z
+        }
+
+        val midPanelX = ((start.x + end.x) * 0.5f - CUT_PANEL_W * 0.5f).pxToMeters(density, converter)
+        val midPanelY = ((start.y + end.y) * 0.5f - CUT_PANEL_H * 0.5f).pxToMeters(density, converter)
+        val offset = (midPanelX - centerPanelX) * nx + (midPanelY - centerPanelY) * ny
+
+        // 面板空间法向转世界
+        val worldNormal = Vector3(
+            right.x * nx - up.x * ny,
+            right.y * nx - up.y * ny,
+            right.z * nx - up.z * ny,
+        ).normalize()
+        val worldPoint = Vector3(
+            center.x + worldNormal.x * offset,
+            center.y + worldNormal.y * offset,
+            center.z + worldNormal.z * offset,
+        )
+
+        // 世界平面转模型本地坐标（服务端要求模型坐标系）
+        val q = transform.quaternion
+        val qc = q.conjugate()
+        val sv = transform.scaleVector
+        val pos = transform.position
+        val rel = Vector3(worldPoint.x - pos.x, worldPoint.y - pos.y, worldPoint.z - pos.z)
+        val lp = qc.rotateVector(rel)
+        val localPoint = Vector3(lp.x / sv.x, lp.y / sv.y, lp.z / sv.z)
+        val ln = qc.rotateVector(worldNormal)
+        val localNormal = Vector3(ln.x / sv.x, ln.y / sv.y, ln.z / sv.z).normalize()
+
+        cutBusy = true
+        cutStatus = "切割中…"
+        scope.launch {
+            val cut = withContext(Dispatchers.IO) {
+                SharpClient.cut(
+                    id,
+                    listOf(localPoint.x, localPoint.y, localPoint.z),
+                    listOf(localNormal.x, localNormal.y, localNormal.z),
+                    keepPositive,
+                )
+            }
+            if (cut.isFailure) {
+                cutStatus = "切割失败：${cut.exceptionOrNull()?.message}"
+                cutBusy = false
+                return@launch
+            }
+
+            val cutFile = File(context.filesDir, "models/${id}_cut.ply")
+            val download = withContext(Dispatchers.IO) { SharpClient.downloadCut(id, cutFile) }
+            if (download.isFailure) {
+                cutStatus = "下载裁切模型失败：${download.exceptionOrNull()?.message}"
+                cutBusy = false
+                return@launch
+            }
+
+            cutStatus = "生成切割预览…"
+            val cutsDir = File(context.filesDir, "cuts").apply { mkdirs() }
+            val previewFile = File(cutsDir, "${id}.png")
+            val preview = withContext(Dispatchers.IO) { SharpClient.downloadPreview(id, previewFile) }
+
+            CutSession.update(
+                jobId = id,
+                originalPath = File(context.filesDir, "models/${id}.ply").absolutePath,
+                cutModelPath = cutFile.absolutePath,
+                previewFile = preview.getOrNull()?.absolutePath,
+                title = model.title,
+            )
+
+            cutBusy = false
+            cutMode = false
+            Log.i(
+                TAG,
+                "cut done id=$id keep=$keepPositive point=$localPoint normal=$localNormal " +
+                    "preview=${preview.getOrNull()?.absolutePath}",
+            )
+            val bundle = Bundle().apply {
+                putString("modelPath", cutFile.absolutePath)
+                putString("modelTitle", model.title)
+            }
+            ModelSelection.select(bundle)
+        }
+    }
+
+    fun undoCut() {
+        if (cutBusy) return
+        val id = cutJobId() ?: return
+        cutBusy = true
+        cutStatus = "撤销切割…"
+        scope.launch {
+            val reset = withContext(Dispatchers.IO) { SharpClient.resetCut(id) }
+            if (reset.isFailure) {
+                cutStatus = "撤销失败：${reset.exceptionOrNull()?.message}"
+                cutBusy = false
+                return@launch
+            }
+            CutSession.clear()
+            cutBusy = false
+            cutMode = false
+            val original = File(context.filesDir, "models/$id.ply")
+            if (original.isFile) {
+                val bundle = Bundle().apply {
+                    putString("modelPath", original.absolutePath)
+                    putString("modelTitle", model.title)
+                }
+                ModelSelection.select(bundle)
+            } else {
+                cutStatus = "找不到原始模型文件"
+            }
+        }
     }
 
     SpatialView(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(entity) {
+            .pointerInput(entity, cutMode) {
+                if (cutMode) return@pointerInput
                 val target = entity ?: return@pointerInput
                 detectSpatialTransformGesture(
                     context = context,
@@ -295,6 +493,20 @@ private fun ModelStage(model: SplatModel) {
                         }) {
                             Text("复位", fontSize = 20.sp)
                         }
+                        if (model.fromStorage) {
+                            Button(onClick = {
+                                cutMode = true
+                                cutStatus = ""
+                                applyTransform()
+                            }) {
+                                Text("切割", fontSize = 20.sp)
+                            }
+                            if (model.assetPath.endsWith("_cut.ply")) {
+                                Button(onClick = { undoCut() }, enabled = !cutBusy) {
+                                    Text("撤销切割", fontSize = 18.sp)
+                                }
+                            }
+                        }
                         Button(onClick = {
                             scope.launch {
                                 val pose = awaitHeadPose(hmd) ?: return@launch
@@ -326,6 +538,24 @@ private fun ModelStage(model: SplatModel) {
                     if (status.isNotEmpty()) {
                         Text(status, fontSize = 20.sp, color = Color(0xCCFFFFFF))
                     }
+                }
+            }
+
+            AttachmentPanel(
+                id = CUT_PANEL_ID,
+                size = IntSize(CUT_PANEL_W, CUT_PANEL_H),
+            ) {
+                if (cutMode) {
+                    CutPanel(
+                        busy = cutBusy,
+                        status = cutStatus,
+                        onCancel = {
+                            cutMode = false
+                            cutStatus = ""
+                            applyTransform()
+                        },
+                        onApply = { start, end, keep -> submitCut(start, end, keep) },
+                    )
                 }
             }
         },
@@ -418,14 +648,110 @@ private fun ModelStage(model: SplatModel) {
             }
 
             panelEntity = attachments.entity(PANEL_ID)
-            panelEntity?.let {
-                content.addEntity(it)
-                // 面板位置统一在 applyTransform 里计算（放在模型下方）
-                applyTransform()
-            }
+            panelEntity?.let { content.addEntity(it) }
+
+            cutPanelEntity = attachments.entity(CUT_PANEL_ID)
+            cutPanelEntity?.let { content.addEntity(it) }
+
+            // 两个面板的位置/朝向/启用状态统一在 applyTransform 里计算
+            applyTransform()
         },
         update = { _, _ -> },
     )
+}
+
+@Composable
+private fun CutPanel(
+    busy: Boolean,
+    status: String,
+    onCancel: () -> Unit,
+    onApply: (Offset, Offset, Boolean) -> Unit,
+) {
+    var start by remember { mutableStateOf<Offset?>(null) }
+    var end by remember { mutableStateOf<Offset?>(null) }
+    var ready by remember { mutableStateOf(false) }
+
+    Box(Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(busy) {
+                    if (busy) return@pointerInput
+                    detectDragGestures(
+                        onDragStart = { p ->
+                            start = p
+                            end = p
+                            ready = false
+                        },
+                        onDragEnd = {
+                            val s = start
+                            val e = end
+                            ready = s != null && e != null && (e - s).getDistance() > 40f
+                        },
+                        onDragCancel = { ready = false },
+                    ) { change, _ ->
+                        end = change.position
+                        change.consume()
+                    }
+                },
+        ) {
+            drawRoundRect(
+                color = Color(0x33FFFFFF),
+                cornerRadius = CornerRadius(24f, 24f),
+                style = Stroke(width = 3f),
+            )
+            val s = start
+            val e = end
+            if (s != null && e != null) {
+                drawLine(
+                    color = Color(0xFFFF5252),
+                    start = s,
+                    end = e,
+                    strokeWidth = 10f,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(24.dp)
+                .background(Color(0xCC17171B), RoundedCornerShape(20.dp))
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "在面板上画一条线，松手后选择保留哪一侧",
+                fontSize = 24.sp,
+                color = Color.White,
+            )
+            if (status.isNotEmpty()) {
+                Text(status, fontSize = 20.sp, color = Color(0xFF8CE0A0))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (ready && !busy) {
+                    Button(onClick = { onApply(start!!, end!!, true) }) {
+                        Text("保留这一侧", fontSize = 20.sp)
+                    }
+                    Button(onClick = { onApply(start!!, end!!, false) }) {
+                        Text("反向保留", fontSize = 20.sp)
+                    }
+                    Button(onClick = {
+                        start = null
+                        end = null
+                        ready = false
+                    }) {
+                        Text("重画", fontSize = 20.sp)
+                    }
+                }
+                Button(onClick = onCancel, enabled = !busy) {
+                    Text("取消", fontSize = 20.sp)
+                }
+            }
+        }
+    }
 }
 
 /** 场景按 1:1 真实比例，小物件按 TARGET_SIZE 归一化（同 Unity 版）。 */

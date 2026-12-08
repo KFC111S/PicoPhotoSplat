@@ -4,6 +4,7 @@ import android.util.Log
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "PhotoSplat"
@@ -63,8 +64,46 @@ object SharpClient {
     }
 
     /** 下载 _core.ply 到本地。 */
-    fun download(id: String, dest: File): Result<File> = runCatching {
-        val conn = (URL("$BASE_URL/v1/models/${id}_core.ply").openConnection() as HttpURLConnection).apply {
+    fun download(id: String, dest: File): Result<File> =
+        downloadUrl("$BASE_URL/v1/models/${id}_core.ply", dest)
+
+    /** 下载裁切后的 <id>_cut.ply。 */
+    fun downloadCut(id: String, dest: File): Result<File> =
+        downloadUrl("$BASE_URL/v1/models/${id}_cut.ply", dest)
+
+    /** 下载服务端渲染的当前裁切结果预览图（PNG）。 */
+    fun downloadPreview(id: String, dest: File): Result<File> =
+        downloadUrl("$BASE_URL/v1/preview/$id.png?view=front&size=760", dest)
+
+    /** 下单次平面裁切；point/normal 均为模型坐标系。返回保留的高斯点数。 */
+    fun cut(
+        id: String,
+        point: List<Float>,
+        normal: List<Float>,
+        keepPositive: Boolean,
+    ): Result<Int> = runCatching {
+        val body = JSONObject().apply {
+            put("id", id)
+            put("keep_positive", keepPositive)
+            put("point", JSONArray(point))
+            put("normal", JSONArray(normal))
+        }
+        val text = postJson("/v1/cut", body)
+        JSONObject(text).optInt("gaussians", 0)
+    }
+
+    /** 撤销该任务的所有裁切，恢复原始模型。 */
+    fun resetCut(id: String): Result<Unit> = runCatching {
+        val body = JSONObject().apply {
+            put("id", id)
+            put("reset", true)
+        }
+        postJson("/v1/cut", body)
+        Unit
+    }
+
+    private fun downloadUrl(url: String, dest: File): Result<File> = runCatching {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 120_000
         }
@@ -80,6 +119,25 @@ object SharpClient {
         }
         Log.i(TAG, "downloaded $dest (${dest.length()} bytes)")
         dest
+    }
+
+    private fun postJson(path: String, json: JSONObject): String {
+        val bytes = json.toString().toByteArray()
+        val conn = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 120_000
+            setRequestProperty("Content-Type", "application/json")
+            setFixedLengthStreamingMode(bytes.size)
+        }
+        conn.outputStream.use { it.write(bytes) }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        Log.i(TAG, "$path http=$code body=${text.take(300)}")
+        if (code !in 200..299) error("HTTP $code: ${text.take(120)}")
+        return text
     }
 
     private fun get(url: String): String {
