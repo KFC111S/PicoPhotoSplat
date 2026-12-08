@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Text
+import com.jiarui.photosplat.stage.pxToMeters
 
 /** 模型 Stage 的控制面板（只负责 UI，动作通过回调交给 ModelStagePage）。 */
 @Composable

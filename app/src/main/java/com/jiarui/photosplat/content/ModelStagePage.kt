@@ -22,10 +22,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import com.jiarui.photosplat.data.AppAnchor
 import com.jiarui.photosplat.data.CutRequest
+import com.jiarui.photosplat.data.DebugFlags
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
 import com.jiarui.photosplat.platform.exitToSharedSpace
+import com.jiarui.photosplat.stage.HeadPose
+import com.jiarui.photosplat.stage.Placement
+import com.jiarui.photosplat.stage.SCENE_MIN_DISTANCE
+import com.jiarui.photosplat.stage.TARGET_DISTANCE
+import com.jiarui.photosplat.stage.awaitHeadPose
+import com.jiarui.photosplat.stage.distance
+import com.jiarui.photosplat.stage.isScene
+import com.jiarui.photosplat.stage.lerp
+import com.jiarui.photosplat.stage.offsetFor
+import com.jiarui.photosplat.stage.pxToMeters
+import com.jiarui.photosplat.stage.revealProgress
+import com.jiarui.photosplat.stage.scaleFor
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.GaussianSplattingComponent
@@ -391,7 +404,16 @@ private fun ModelStage(model: SplatModel) {
 
                 when (st.phase) {
                     PickupPhase.CARD -> {
-                        if (palm != null && gap >= 0f) {
+                        // 调试模式：自动走一遍"捏合 → 粒子 → 展开"，方便测帧率
+                        if (DebugFlags.autoPickup && st.particleEntities.isNotEmpty()) {
+                            st.phase = PickupPhase.TRANSFER
+                            st.pinchStart = now
+                            st.card?.enabled = false
+                            st.cardBack?.enabled = false
+                            st.particleEntities.forEach { it.enabled = true }
+                            handHint = "粒子飞向手心…"
+                            Log.i(TAG, "auto pickup start dots=${st.dots.size}")
+                        } else if (palm != null && gap >= 0f) {
                             st.lastHand = now
                             // 必须伸手碰到照片再捏合：把手掌位置换到卡片坐标系，
                             // 落在卡片外扩 12cm 的范围内、离卡片平面 22cm 以内才算
@@ -422,7 +444,14 @@ private fun ModelStage(model: SplatModel) {
                     }
 
                     PickupPhase.TRANSFER, PickupPhase.GATHER -> {
-                        if (palm == null) {
+                        // 调试模式没有真手，用眼前一个合成点当掌心
+                        val autoPalm = if (DebugFlags.autoPickup) {
+                            Vector3(eye.x, eye.y - 0.15f, eye.z - 0.45f)
+                        } else {
+                            null
+                        }
+                        val usePalm = palm ?: autoPalm
+                        if (usePalm == null) {
                             if (now - st.lastHand > 250) cancelPickup()
                         } else {
                             st.lastHand = now
@@ -433,9 +462,9 @@ private fun ModelStage(model: SplatModel) {
                             if (st.tick % stride == 0) {
                                 // 朝头方向偏移，粒子停在手掌朝向用户的一侧，不会钻到手后面
                                 val head = hmd.latestData.hmdPose.position
-                                val hx = head.x - palm.x
-                                val hy = head.y - palm.y
-                                val hz = head.z - palm.z
+                                val hx = head.x - usePalm.x
+                                val hy = head.y - usePalm.y
+                                val hz = head.z - usePalm.z
                                 val hl = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(1e-3f)
                                 val nx = hx / hl * 0.045f
                                 val ny = hy / hl * 0.045f
@@ -446,9 +475,9 @@ private fun ModelStage(model: SplatModel) {
                                     val local = ((elapsed - d.delay) / 0.95f).coerceIn(0f, 1f)
                                     val e = 1f - (1f - local) * (1f - local)
                                     val target = Vector3(
-                                        palm.x + nx + d.scatter.x * 0.6f,
-                                        palm.y + ny + d.scatter.y * 0.6f,
-                                        palm.z + nz + d.scatter.z * 0.6f,
+                                        usePalm.x + nx + d.scatter.x * 0.6f,
+                                        usePalm.y + ny + d.scatter.y * 0.6f,
+                                        usePalm.z + nz + d.scatter.z * 0.6f,
                                     )
                                     res.update(
                                         d.id,
@@ -467,16 +496,17 @@ private fun ModelStage(model: SplatModel) {
                                 handHint = "张开手，模型会出现在你面前"
                                 Log.i(TAG, "pickup gathered")
                             }
-                            if (gap > 0.05f && elapsed > 0.45f) {
-                                startReveal(palm, now)
+                            if (DebugFlags.autoPickup && st.phase == PickupPhase.GATHER) {
+                                startReveal(usePalm, now)
+                            } else if (gap > 0.05f && elapsed > 0.45f) {
+                                startReveal(usePalm, now)
                             }
                         }
                     }
 
                     PickupPhase.REVEAL -> {
                         val t = ((now - st.revealStart) / 1000f / 1.7f).coerceIn(0f, 1f)
-                        val grown = (1f - (1f + 5f * t) * kotlin.math.exp(-5f * t)) /
-                            (1f - 6f * kotlin.math.exp(-5f))
+                        val grown = revealProgress(t)
                         val s0 = if (placement.isScene) 0.08f else 0.027f
                         val s = s0 + (1f - s0) * grown
                         entity?.components[TransformComponent::class.java]?.apply {
@@ -615,7 +645,14 @@ private fun ModelStage(model: SplatModel) {
                     },
                     onRecenter = {
                         scope.launch {
-                            val pose = awaitHeadPose(hmd) ?: return@launch
+                            val pose = awaitHeadPose {
+                                val p = hmd.latestData.hmdPose
+                                if (p.position != Vector3.ZERO) {
+                                    HeadPose(p.position, p.rotation)
+                                } else {
+                                    null
+                                }
+                            } ?: return@launch
                             eye = Vector3(pose.position.x, pose.position.y - 0.3f, pose.position.z)
                             yaw = pose.rotation.toEulerAngles().yaw
                             zoom = 1f
