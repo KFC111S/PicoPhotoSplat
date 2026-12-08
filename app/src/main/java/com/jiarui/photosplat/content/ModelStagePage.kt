@@ -585,7 +585,6 @@ private fun ModelStage(model: SplatModel) {
                             CutRequest.request(id)
                             ModelSelection.stageOpen = false
                             scope.launch {
-                                runCatching { navigator.restoreWindowContainer() }
                                 runCatching { navigator.closeStage() }
                                 navigator.openWindowContainer(
                                     SplatCatalog.UPLOAD_CONTAINER_ID,
@@ -611,10 +610,7 @@ private fun ModelStage(model: SplatModel) {
                     },
                     onExit = {
                         ModelSelection.stageOpen = false
-                        scope.launch {
-                            runCatching { navigator.restoreWindowContainer() }
-                            navigator.closeStage()
-                        }
+                        scope.launch { navigator.closeStage() }
                     },
                     onShowDirectly = { showDirectly() },
                     onPanelDrag = { dx, dy ->
@@ -664,6 +660,11 @@ private fun ModelStage(model: SplatModel) {
                     delay(50)
                     stagePose = hmd.latestData.hmdPose
                     waited++
+                }
+                // 第一次打开 Stage 时把当时的位置/朝向固定成锚点：
+                // Shared Space 里 HMD 位姿是 0，只能在 Stage 里采。
+                if (!AppAnchor.ready && stagePose.position != Vector3.ZERO) {
+                    AppAnchor.set(stagePose.position, stagePose.rotation.toEulerAngles().yaw)
                 }
                 val anchorPos = AppAnchor.position
                 val anchorYaw = AppAnchor.yaw
