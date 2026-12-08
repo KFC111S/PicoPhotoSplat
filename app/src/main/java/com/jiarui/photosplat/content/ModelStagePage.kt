@@ -666,17 +666,21 @@ private fun ModelStage(model: SplatModel) {
                     runCatching {
                         val winPos = stageRoot.convertPositionFrom(Vector3.ZERO, windowRoot)
                         val winQ = stageRoot.convertRotationFrom(Quat.identity(), windowRoot)
-                        val normal = winQ.rotateVector(Vector3(0f, 0f, 1f))
-                        val launch = Vector3(
-                            winPos.x + normal.x * 1.75f,
-                            winPos.y,
-                            winPos.z + normal.z * 1.75f,
-                        )
-                        // 窗口坐标系的 y 和 Stage 地面基准不一致，高度固定用 1.1m
-                        eye = Vector3(launch.x, 1.1f, launch.z)
-                        yaw = winQ.toEulerAngles().yaw
-                        anchored = true
-                        Log.i(TAG, "anchor from window win=$winPos launch=$launch yaw=$yaw")
+                        // 用"从用户指向窗口"的水平方向作为应用启动朝向，
+                        // 照片/模型放在这个方向上，不再做 1.75m 后退（窗口距离不一定准）
+                        val len = sqrt(winPos.x * winPos.x + winPos.z * winPos.z)
+                        if (len > 0.05f) {
+                            val dx = winPos.x / len
+                            val dz = winPos.z / len
+                            eye = Vector3(0f, 1.1f, 0f)
+                            // baseQ.forward = (0,0,-1)，让它转到 (dx,0,dz)
+                            yaw = kotlin.math.atan2(-dx, -dz)
+                            anchored = true
+                            Log.i(
+                                TAG,
+                                "anchor from window win=$winPos dir=($dx,$dz) yaw=$yaw",
+                            )
+                        }
                     }.onFailure {
                         Log.w(TAG, "window anchor failed: ${it.message}")
                     }
@@ -762,7 +766,14 @@ private fun ModelStage(model: SplatModel) {
                 }
 
                 if (thumb != null && pickup.card == null) {
-                    val cardPos = Vector3(eye.x, eye.y - 0.15f, eye.z - 0.7f)
+                    // 照片放在当前 yaw 的前方 0.7m（不能直接用世界 -Z）
+                    val cardForward = EulerAngles(0f, yaw, 0f).toQuat()
+                        .rotateVector(Vector3(0f, 0f, -1f))
+                    val cardPos = Vector3(
+                        eye.x + cardForward.x * 0.7f,
+                        eye.y - 0.15f,
+                        eye.z + cardForward.z * 0.7f,
+                    )
                     val assets = createPickupAssets(thumb, cardPos, yaw)
                     content.addEntity(assets.cardBack)
                     content.addEntity(assets.card)
