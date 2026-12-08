@@ -73,8 +73,8 @@ import kotlinx.coroutines.withContext
 private const val TAG = "PhotoSplat"
 private const val PANEL_ID = "model_panel"
 private const val CUT_PANEL_ID = "cut_panel"
-private const val CUT_PANEL_W = 1600
-private const val CUT_PANEL_H = 1000
+private const val CUT_PANEL_W = 3200
+private const val CUT_PANEL_H = 2000
 
 /**
  * 与 Unity 版 RemoteModelPoller.ApplyPlacement 一致的摆放参数：
@@ -697,14 +697,14 @@ private fun CutPanel(
                     color = Color(0x55FF3B30),
                     start = s,
                     end = e,
-                    strokeWidth = 26f,
+                    strokeWidth = 44f,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
                     color = Color(0xFFFF5252),
                     start = s,
                     end = e,
-                    strokeWidth = 8f,
+                    strokeWidth = 14f,
                     cap = StrokeCap.Round,
                 )
             }
