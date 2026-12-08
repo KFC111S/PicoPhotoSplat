@@ -70,7 +70,13 @@ adb shell am force-stop com.jiarui.photosplat
 adb shell am start -n com.jiarui.photosplat/.platform.LaunchActivity --es autoOpen tree
 adb logcat -d | grep -E "PhotoSplat:"
 ```
-调试自动进入：Intent extra `autoOpen=<modelId>`（tree/desk/lake），免去找卡片点击。
+调试自动进入：Intent extra `autoOpen=<modelId>`（tree/desk/expo），免去找卡片点击。
+无手势时自动播一遍「捏合 → 粒子 → 展开」：Intent extra `autoPickup=true`。
+注意 autoPickup 是用 getBooleanExtra 读的，**必须用 `--ez` 传布尔值**；用 `--es` 会当成字符串，
+getBooleanExtra 读出来是 false，开关静默失效。正确写法：
+```bash
+adb shell am start -n com.jiarui.photosplat/.platform.LaunchActivity --es autoOpen tree --ez autoPickup true
+```
 设备断开时先 `adb kill-server; adb start-server`；头显休眠会掉连接。
 
 ## 六、当前状态与下一步

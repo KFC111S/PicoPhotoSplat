@@ -1,4 +1,4 @@
-package com.jiarui.photosplat.content
+package com.jiarui.photosplat.stage
 
 import android.graphics.Bitmap
 import android.util.Log

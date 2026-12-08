@@ -22,22 +22,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import com.jiarui.photosplat.data.AppAnchor
 import com.jiarui.photosplat.data.CutRequest
-import com.jiarui.photosplat.data.DebugFlags
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
 import com.jiarui.photosplat.platform.exitToSharedSpace
 import com.jiarui.photosplat.stage.HeadPose
+import com.jiarui.photosplat.stage.PICKUP_HINT_DEFAULT
+import com.jiarui.photosplat.stage.PickupController
+import com.jiarui.photosplat.stage.PickupHost
 import com.jiarui.photosplat.stage.Placement
 import com.jiarui.photosplat.stage.SCENE_MIN_DISTANCE
 import com.jiarui.photosplat.stage.TARGET_DISTANCE
 import com.jiarui.photosplat.stage.awaitHeadPose
-import com.jiarui.photosplat.stage.distance
+import com.jiarui.photosplat.stage.createPickupAssets
 import com.jiarui.photosplat.stage.isScene
-import com.jiarui.photosplat.stage.lerp
 import com.jiarui.photosplat.stage.offsetFor
 import com.jiarui.photosplat.stage.pxToMeters
-import com.jiarui.photosplat.stage.revealProgress
 import com.jiarui.photosplat.stage.scaleFor
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
@@ -46,14 +46,11 @@ import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.LoadType
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.resource.GaussianSplattingResource
-import com.pico.spatial.core.ecs.resource.MeshInstancesResource
 import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.ecs.resource.ShapeResource
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Quat
-import com.pico.spatial.core.math.Transform
 import com.pico.spatial.core.math.Vector3
-import com.pico.spatial.tracking.hand.HandJoint
 import com.pico.spatial.tracking.hand.HandTrackingProvider
 import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.foundation.content.SpatialView
@@ -71,36 +68,6 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "PhotoSplat"
 private const val PANEL_ID = "model_panel"
-
-/** 照片 → 粒子 → 张开手展开模型的阶段（仿 PinchDrop）。 */
-private enum class PickupPhase { CARD, TRANSFER, GATHER, REVEAL, DONE }
-
-private class PickupState {
-    var phase = PickupPhase.CARD
-    var card: Entity? = null
-    var cardBack: Entity? = null
-    var cardCenter = Vector3.ZERO
-    var cardHalfW = 0.15f
-    var cardHalfH = 0.10f
-    var cardRight = Vector3(1f, 0f, 0f)
-    var cardUp = Vector3(0f, 1f, 0f)
-    var cardNormal = Vector3(0f, 0f, 1f)
-    var root: Entity? = null
-    var particleEntities: List<Entity> = emptyList()
-    var resources: List<MeshInstancesResource> = emptyList()
-    var dots: List<PhotoDot> = emptyList()
-    var tick = 0
-    var pinchStart = 0L
-    var lastHand = 0L
-    var revealStart = 0L
-    var revealFrom = Vector3.ZERO
-    var revealPos = Vector3.ZERO
-    var revealQuat: Quat = Quat.identity()
-    var revealScale = Vector3(1f, 1f, 1f)
-    var revealPivot = Vector3.ZERO
-    var revealCenter = Vector3.ZERO
-    var lastDiag = 0L
-}
 
 @Composable
 fun ModelStagePage(bundle: Bundle?) {
@@ -167,34 +134,10 @@ private fun ModelStage(model: SplatModel) {
     // 拖动面板的目标位置：实际位置在循环里平滑跟随，避免面板移动导致指针坐标反馈抖动
     var panelTargetX by remember(model.id) { mutableFloatStateOf(0f) }
     var panelTargetY by remember(model.id) { mutableFloatStateOf(0f) }
-    // 照片 -> 粒子 -> 张开手展开模型（仿 PinchDrop）
-    val pickup = remember(model.id) { PickupState() }
     var revealed by remember(model.id) { mutableStateOf(false) }
     var handHint by remember(model.id) {
-        mutableStateOf("捏住照片，拖出来，张开手把模型放到房间里")
+        mutableStateOf(PICKUP_HINT_DEFAULT)
     }
-
-    DisposableEffect(Unit) {
-        hmd.start()
-        val startResult = hands.start()
-        Log.i(TAG, "hands start=$startResult support=${hands.supportState.value}")
-        onDispose {
-            hmd.stop()
-            hands.stop()
-            entity?.destroy()
-            entity = null
-            // 面板也是我们自己加的实体，不销毁会留在 Stage 里挡住下一个模型
-            panelEntity?.destroy()
-            panelEntity = null
-            pickup.card?.destroy()
-            pickup.card = null
-            pickup.cardBack?.destroy()
-            pickup.cardBack = null
-            pickup.particleEntities.forEach { it.destroy() }
-            pickup.particleEntities = emptyList()
-        }
-    }
-
     fun applyTransform() {
         val node = entity ?: return
         val transform = node.components[TransformComponent::class.java] ?: return
@@ -261,296 +204,59 @@ private fun ModelStage(model: SplatModel) {
         panelEntity?.enabled = true
     }
 
+    // 照片 -> 粒子 -> 张开手展开模型（仿 PinchDrop）
+    val host = remember(model.id) {
+        object : PickupHost {
+            override val anchorEye: Vector3 get() = eye
+            override val modelPlacement: Placement get() = placement
+            override val modelEntity: Entity? get() = entity
+            override fun reanchor(newEye: Vector3, newYaw: Float) {
+                eye = newEye
+                yaw = newYaw
+            }
+            override fun resetUserTransform() {
+                zoom = 1f
+                userOffset = Vector3.ZERO
+                userRotation = Quat.identity()
+            }
+            override fun applyModelTransform() {
+                applyTransform()
+            }
+            override fun setHint(text: String) {
+                handHint = text
+            }
+            override fun onRevealed() {
+                revealed = true
+            }
+        }
+    }
+    val controller = remember(model.id) { PickupController(hands, hmd, host) }
+
+    DisposableEffect(Unit) {
+        hmd.start()
+        val startResult = hands.start()
+        Log.i(TAG, "hands start=$startResult support=${hands.supportState.value}")
+        onDispose {
+            hmd.stop()
+            hands.stop()
+            entity?.destroy()
+            entity = null
+            // 面板也是我们自己加的实体，不销毁会留在 Stage 里挡住下一个模型
+            panelEntity?.destroy()
+            panelEntity = null
+            controller.dispose()
+        }
+    }
+
     fun cutJobId(): String? {
         if (!model.fromStorage) return null
         val name = File(model.assetPath).nameWithoutExtension
         return name.removeSuffix("_cut").takeIf { it.isNotBlank() }
     }
 
-    /** 跳过手势，直接显示模型（手部追踪不可用或赶时间时用）。 */
-    fun showDirectly() {
-        pickup.phase = PickupPhase.DONE
-        pickup.card?.enabled = false
-        pickup.cardBack?.enabled = false
-        pickup.particleEntities.forEach { it.enabled = false }
-        entity?.enabled = true
-        revealed = true
-        applyTransform()
-    }
-
-    fun cancelPickup() {
-        pickup.phase = PickupPhase.CARD
-        pickup.card?.enabled = true
-        pickup.cardBack?.enabled = true
-        pickup.particleEntities.forEach { it.enabled = false }
-        handHint = "捏住照片，拖出来，张开手把模型放到房间里"
-    }
-
-    /** 张开手：以当前头位重新锚定，模型从掌心长到视线前方。 */
-    fun startReveal(palm: Vector3, now: Long) {
-        val node = entity ?: return
-        pickup.phase = PickupPhase.REVEAL
-        pickup.revealStart = now
-        pickup.revealFrom = palm
-        val pose = hmd.latestData.hmdPose
-        if (pose.position != Vector3.ZERO) {
-            eye = Vector3(pose.position.x, pose.position.y - 0.3f, pose.position.z)
-            yaw = pose.rotation.toEulerAngles().yaw
-        }
-        zoom = 1f
-        userOffset = Vector3.ZERO
-        userRotation = Quat.identity()
-        applyTransform()
-        node.components[TransformComponent::class.java]?.let {
-            pickup.revealPos = it.position
-            pickup.revealQuat = it.quaternion
-            pickup.revealScale = it.scaleVector
-        }
-        pickup.particleEntities.forEach { it.enabled = false }
-        // 场景的拍摄原点在用户身后，若从原点缩放会扫过相机；
-        // 改成以"可视中心"为枢轴原地放大，点云不会穿过相机。
-        if (placement.isScene) {
-            // 以"离用户最近的那个角"为枢轴：近面固定在 1.6m，
-            // 模型向远处长大，既是从小变大又不会扫过相机
-            val forward = pickup.revealQuat.rotateVector(Vector3(0f, 0f, -1f))
-            val fLocal = pickup.revealQuat.conjugate().rotateVector(forward)
-            // 缩放带 y/z 翻转，判断近面时要把翻转算进去
-            val ex = fLocal.x * pickup.revealScale.x
-            val ey = fLocal.y * pickup.revealScale.y
-            val ez = fLocal.z * pickup.revealScale.z
-            val half = Vector3(
-                placement.size.x * 0.5f,
-                placement.size.y * 0.5f,
-                placement.size.z * 0.5f,
-            )
-            val pivot = Vector3(
-                (placement.center.x - if (ex >= 0f) half.x else -half.x) *
-                    pickup.revealScale.x,
-                (placement.center.y - if (ey >= 0f) half.y else -half.y) *
-                    pickup.revealScale.y,
-                (placement.center.z - if (ez >= 0f) half.z else -half.z) *
-                    pickup.revealScale.z,
-            )
-            val rotated = pickup.revealQuat.rotateVector(pivot)
-            pickup.revealPivot = pivot
-            pickup.revealCenter = Vector3(
-                pickup.revealPos.x + rotated.x,
-                pickup.revealPos.y + rotated.y,
-                pickup.revealPos.z + rotated.z,
-            )
-            val s0 = 0.08f
-            // 第一帧把近面放在掌心，之后一边长大一边推到 1.6m 的最终位置
-            val p0 = Vector3(
-                palm.x - rotated.x * s0,
-                palm.y - rotated.y * s0,
-                palm.z - rotated.z * s0,
-            )
-            node.components[TransformComponent::class.java]?.apply {
-                setQuaternion(pickup.revealQuat)
-                setScaleVector(
-                    Vector3(
-                        pickup.revealScale.x * s0,
-                        pickup.revealScale.y * s0,
-                        pickup.revealScale.z * s0,
-                    )
-                )
-                setPosition(p0)
-            }
-            node.enabled = true
-            Log.i(TAG, "scene reveal center=${pickup.revealCenter}")
-            return
-        }
-        // 先缩到掌心大小再启用，避免第一帧以最终尺寸闪一下
-        node.components[TransformComponent::class.java]?.apply {
-            setQuaternion(pickup.revealQuat)
-            setScaleVector(
-                Vector3(
-                    pickup.revealScale.x * 0.027f,
-                    pickup.revealScale.y * 0.027f,
-                    pickup.revealScale.z * 0.027f,
-                )
-            )
-            setPosition(palm)
-        }
-        node.enabled = true
-        Log.i(TAG, "reveal start palm=$palm target=${pickup.revealPos}")
-    }
-
     LaunchedEffect(model.id) {
         while (true) {
-            val st = pickup
-            if (st.phase != PickupPhase.DONE) {
-                val now = System.currentTimeMillis()
-                val data = runCatching { hands.latestData }.getOrNull()
-                val hand = data?.right ?: data?.left
-                val root = pickup.root
-                fun local(v: Vector3?): Vector3? =
-                    if (v != null && root != null) root.convertPositionFrom(v, null) else v
-                val palm = local(hand?.get(HandJoint.Index.PALM)?.position)
-                val thumb = hand?.get(HandJoint.Index.THUMB_TIP)?.position
-                val index = hand?.get(HandJoint.Index.INDEX_TIP)?.position
-                val gap = if (thumb != null && index != null) distance(thumb, index) else -1f
-
-                if (now - st.lastDiag > 700) {
-                    st.lastDiag = now
-                    val d = if (palm != null) distance(palm, st.cardCenter) else -1f
-                    Log.i(
-                        TAG,
-                        "pickup phase=${st.phase} hand=${hand != null} gap=$gap " +
-                            "palm=$palm raw=${hand?.get(HandJoint.Index.PALM)?.position} " +
-                            "card=${st.cardCenter} dist=$d",
-                    )
-                }
-
-                when (st.phase) {
-                    PickupPhase.CARD -> {
-                        // 调试模式：自动走一遍"捏合 → 粒子 → 展开"，方便测帧率
-                        if (DebugFlags.autoPickup && st.particleEntities.isNotEmpty()) {
-                            st.phase = PickupPhase.TRANSFER
-                            st.pinchStart = now
-                            st.card?.enabled = false
-                            st.cardBack?.enabled = false
-                            st.particleEntities.forEach { it.enabled = true }
-                            handHint = "粒子飞向手心…"
-                            Log.i(TAG, "auto pickup start dots=${st.dots.size}")
-                        } else if (palm != null && gap >= 0f) {
-                            st.lastHand = now
-                            // 必须伸手碰到照片再捏合：把手掌位置换到卡片坐标系，
-                            // 落在卡片外扩 12cm 的范围内、离卡片平面 22cm 以内才算
-                            val dx = palm.x - st.cardCenter.x
-                            val dy = palm.y - st.cardCenter.y
-                            val dz = palm.z - st.cardCenter.z
-                            val lx = dx * st.cardRight.x + dy * st.cardRight.y + dz * st.cardRight.z
-                            val ly = dx * st.cardUp.x + dy * st.cardUp.y + dz * st.cardUp.z
-                            val lz = dx * st.cardNormal.x + dy * st.cardNormal.y +
-                                dz * st.cardNormal.z
-                            val onCard = abs(lx) < st.cardHalfW + 0.05f &&
-                                abs(ly) < st.cardHalfH + 0.05f &&
-                                lz > -0.08f && lz < 0.15f
-                            // 手碰到照片再捏合就触发
-                            if (gap < 0.035f && onCard) {
-                                st.phase = PickupPhase.TRANSFER
-                                st.pinchStart = now
-                                st.card?.enabled = false
-                                st.cardBack?.enabled = false
-                                st.particleEntities.forEach { it.enabled = true }
-                                handHint = "粒子飞向手心…"
-                                Log.i(
-                                    TAG,
-                                    "pickup pinch gap=$gap palm=$palm dots=${st.dots.size}",
-                                )
-                            }
-                        }
-                    }
-
-                    PickupPhase.TRANSFER, PickupPhase.GATHER -> {
-                        // 调试模式没有真手，用眼前一个合成点当掌心
-                        val autoPalm = if (DebugFlags.autoPickup) {
-                            Vector3(eye.x, eye.y - 0.15f, eye.z - 0.45f)
-                        } else {
-                            null
-                        }
-                        val usePalm = palm ?: autoPalm
-                        if (usePalm == null) {
-                            if (now - st.lastHand > 250) cancelPickup()
-                        } else {
-                            st.lastHand = now
-                            val elapsed = (now - st.pinchStart) / 1000f
-                            // 实例化粒子：隔几帧更新一次，避免每帧 200+ 次 JNI 调用掉帧
-                            st.tick++
-                            val stride = if (st.phase == PickupPhase.GATHER) 6 else 4
-                            if (st.tick % stride == 0) {
-                                // 朝头方向偏移，粒子停在手掌朝向用户的一侧，不会钻到手后面
-                                val head = hmd.latestData.hmdPose.position
-                                val hx = head.x - usePalm.x
-                                val hy = head.y - usePalm.y
-                                val hz = head.z - usePalm.z
-                                val hl = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(1e-3f)
-                                val nx = hx / hl * 0.045f
-                                val ny = hy / hl * 0.045f
-                                val nz = hz / hl * 0.045f
-                                st.dots.forEach { d ->
-                                    val res = st.resources.getOrNull(d.resIndex)
-                                        ?: return@forEach
-                                    val local = ((elapsed - d.delay) / 0.95f).coerceIn(0f, 1f)
-                                    val e = 1f - (1f - local) * (1f - local)
-                                    val target = Vector3(
-                                        usePalm.x + nx + d.scatter.x * 0.6f,
-                                        usePalm.y + ny + d.scatter.y * 0.6f,
-                                        usePalm.z + nz + d.scatter.z * 0.6f,
-                                    )
-                                    res.update(
-                                        d.id,
-                                        Transform(
-                                            lerp(d.start, target, e),
-                                            EulerAngles(0f, 0f, 0f),
-                                            Vector3(1f, 1f, 1f),
-                                        ),
-                                    )
-                                }
-                            }
-                            if (st.phase == PickupPhase.TRANSFER && elapsed > 1.35f) {
-                                st.phase = PickupPhase.GATHER
-                                st.card?.enabled = false
-                                st.cardBack?.enabled = false
-                                handHint = "张开手，模型会出现在你面前"
-                                Log.i(TAG, "pickup gathered")
-                            }
-                            if (DebugFlags.autoPickup && st.phase == PickupPhase.GATHER) {
-                                startReveal(usePalm, now)
-                            } else if (gap > 0.05f && elapsed > 0.45f) {
-                                startReveal(usePalm, now)
-                            }
-                        }
-                    }
-
-                    PickupPhase.REVEAL -> {
-                        val t = ((now - st.revealStart) / 1000f / 1.7f).coerceIn(0f, 1f)
-                        val grown = revealProgress(t)
-                        val s0 = if (placement.isScene) 0.08f else 0.027f
-                        val s = s0 + (1f - s0) * grown
-                        entity?.components[TransformComponent::class.java]?.apply {
-                            setQuaternion(st.revealQuat)
-                            setScaleVector(
-                                Vector3(
-                                    st.revealScale.x * s,
-                                    st.revealScale.y * s,
-                                    st.revealScale.z * s,
-                                )
-                            )
-                            if (placement.isScene) {
-                                // 近面从掌心移动到最终位置，模型向远处长大，
-                                // 全程不会扫过相机
-                                val anchor = lerp(st.revealFrom, st.revealCenter, grown)
-                                val p = Vector3(
-                                    st.revealPivot.x * s,
-                                    st.revealPivot.y * s,
-                                    st.revealPivot.z * s,
-                                )
-                                val r = st.revealQuat.rotateVector(p)
-                                setPosition(
-                                    Vector3(
-                                        anchor.x - r.x,
-                                        anchor.y - r.y,
-                                        anchor.z - r.z,
-                                    )
-                                )
-                            } else {
-                                setPosition(lerp(st.revealFrom, st.revealPos, grown))
-                            }
-                        }
-                        if (t >= 1f) {
-                            st.phase = PickupPhase.DONE
-                            revealed = true
-                            handHint = ""
-                            applyTransform()
-                            Log.i(TAG, "reveal done")
-                        }
-                    }
-
-                    else -> {}
-                }
-            }
+            controller.tick()
             // 面板平滑跟随拖动目标，阻尼掉指针坐标反馈造成的左右抖动
             val pdx = panelTargetX - panelDragX
             val pdy = panelTargetY - panelDragY
@@ -671,7 +377,7 @@ private fun ModelStage(model: SplatModel) {
                         // 看完模型必须回到共享空间，否则 PICO 系统 UI 一直是隐藏的
                         scope.launch { navigator.exitToSharedSpace(context) }
                     },
-                    onShowDirectly = { showDirectly() },
+                    onShowDirectly = { controller.showDirectly() },
                     onPanelDrag = { dx, dy ->
                         panelTargetX = (panelTargetX + dx).coerceIn(-0.9f, 0.9f)
                         // 往下最多 0.3m：再低会压到 PICO 系统底栏，
@@ -717,9 +423,9 @@ private fun ModelStage(model: SplatModel) {
                 // 把窗口中心从窗口坐标空间换算到 Stage 坐标空间，
                 // 沿窗口法线往用户方向退 1.75m 就是应用启动时的站位。
                 val windowRoot = AppAnchor.windowRoot
-                val stageRoot = pickup.root ?: Entity().also {
+                val stageRoot = controller.root ?: Entity().also {
                     content.addEntity(it)
-                    pickup.root = it
+                    controller.root = it
                 }
                 var anchored = false
                 if (windowRoot != null) {
@@ -811,21 +517,19 @@ private fun ModelStage(model: SplatModel) {
                 )
 
                 // 手部关节是全局坐标，转成 SpatialView 内容坐标再用
-                if (pickup.root == null) {
+                if (controller.root == null) {
                     val root = Entity()
                     content.addEntity(root)
-                    pickup.root = root
+                    controller.root = root
                 }
 
                 if (thumb == null) {
                     // 没有缩略图（老模型/示例缺图）时退回直接显示
                     node.enabled = true
-                    pickup.phase = PickupPhase.DONE
-                    revealed = true
-                    applyTransform()
+                    controller.revealWithoutAssets()
                 }
 
-                if (thumb != null && pickup.card == null) {
+                if (thumb != null && !controller.hasCard) {
                     // 照片放在当前 yaw 的前方 0.7m（不能直接用世界 -Z）
                     val cardForward = EulerAngles(0f, yaw, 0f).toQuat()
                         .rotateVector(Vector3(0f, 0f, -1f))
@@ -838,17 +542,17 @@ private fun ModelStage(model: SplatModel) {
                     content.addEntity(assets.cardBack)
                     content.addEntity(assets.card)
                     assets.particles.forEach { content.addEntity(it) }
-                    pickup.card = assets.card
-                    pickup.cardBack = assets.cardBack
-                    pickup.particleEntities = assets.particles
-                    pickup.resources = assets.resources
-                    pickup.dots = assets.dots
-                    pickup.cardCenter = assets.cardCenter
-                    pickup.cardHalfW = assets.cardHalfW
-                    pickup.cardHalfH = assets.cardHalfH
-                    pickup.cardRight = assets.cardRight
-                    pickup.cardUp = assets.cardUp
-                    pickup.cardNormal = assets.cardNormal
+                    controller.state.card = assets.card
+                    controller.state.cardBack = assets.cardBack
+                    controller.state.particleEntities = assets.particles
+                    controller.state.resources = assets.resources
+                    controller.state.dots = assets.dots
+                    controller.state.cardCenter = assets.cardCenter
+                    controller.state.cardHalfW = assets.cardHalfW
+                    controller.state.cardHalfH = assets.cardHalfH
+                    controller.state.cardRight = assets.cardRight
+                    controller.state.cardUp = assets.cardUp
+                    controller.state.cardNormal = assets.cardNormal
                 }
             }
 
