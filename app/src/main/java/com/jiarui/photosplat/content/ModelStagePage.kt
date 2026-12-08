@@ -1,8 +1,11 @@
 package com.jiarui.photosplat.content
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.util.Log
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -30,8 +33,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -76,8 +81,8 @@ import kotlinx.coroutines.withContext
 private const val TAG = "PhotoSplat"
 private const val PANEL_ID = "model_panel"
 private const val CUT_PANEL_ID = "cut_panel"
-private const val CUT_PANEL_W = 3200
-private const val CUT_PANEL_H = 2000
+private const val CUT_PANEL_W = 2400
+private const val CUT_PANEL_H = 2400
 private const val CUT_PANEL_SCALE = 1.35f
 
 /**
@@ -157,6 +162,7 @@ private fun ModelStage(model: SplatModel) {
     var cutMode by remember(model.id) { mutableStateOf(false) }
     var cutBusy by remember(model.id) { mutableStateOf(false) }
     var cutStatus by remember(model.id) { mutableStateOf("") }
+    var cutPreviewBitmap by remember(model.id) { mutableStateOf<Bitmap?>(null) }
 
     DisposableEffect(Unit) {
         hmd.start()
@@ -262,9 +268,6 @@ private fun ModelStage(model: SplatModel) {
             cutStatus = "示例模型不支持裁切"
             return
         }
-        val node = entity ?: return
-        val transform = node.components[TransformComponent::class.java] ?: return
-
         val dx = end.x - start.x
         val dy = end.y - start.y
         val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
@@ -273,69 +276,24 @@ private fun ModelStage(model: SplatModel) {
             return
         }
 
-        val baseQ = EulerAngles(0f, yaw, 0f).toQuat()
-        val forward = baseQ.rotateVector(Vector3(0f, 0f, -1f))
-        val right = baseQ.rotateVector(Vector3(1f, 0f, 0f))
-        val up = baseQ.rotateVector(Vector3(0f, 1f, 0f))
-
-        // 画线两端在面板上的物理坐标（米）
-        val startPanelX = ((start.x - CUT_PANEL_W * 0.5f).pxToMeters(density, converter) * CUT_PANEL_SCALE)
-        val startPanelY = ((start.y - CUT_PANEL_H * 0.5f).pxToMeters(density, converter) * CUT_PANEL_SCALE)
-        val endPanelX = ((end.x - CUT_PANEL_W * 0.5f).pxToMeters(density, converter) * CUT_PANEL_SCALE)
-        val endPanelY = ((end.y - CUT_PANEL_H * 0.5f).pxToMeters(density, converter) * CUT_PANEL_SCALE)
-
-        // 正确的“屏幕空间裁切”：平面过眼睛和画出的这条线。
-        // 这样线以下的内容无论远近都会被切掉，而不是只在一个深度上切一刀。
-        val vStart = Vector3(
-            forward.x * 0.9f + right.x * startPanelX + up.x * startPanelY,
-            forward.y * 0.9f + right.y * startPanelX + up.y * startPanelY,
-            forward.z * 0.9f + right.z * startPanelX + up.z * startPanelY,
-        )
-        val vEnd = Vector3(
-            forward.x * 0.9f + right.x * endPanelX + up.x * endPanelY,
-            forward.y * 0.9f + right.y * endPanelX + up.y * endPanelY,
-            forward.z * 0.9f + right.z * endPanelX + up.z * endPanelY,
-        )
-        var worldNormal = Vector3(
-            vStart.y * vEnd.z - vStart.z * vEnd.y,
-            vStart.z * vEnd.x - vStart.x * vEnd.z,
-            vStart.x * vEnd.y - vStart.y * vEnd.x,
-        ).normalize()
-
+        // 归一化到预览图坐标，服务端用同一台预览相机投影后裁切
+        val x1 = (start.x / CUT_PANEL_W).coerceIn(0f, 1f)
+        val y1 = (start.y / CUT_PANEL_H).coerceIn(0f, 1f)
+        val x2 = (end.x / CUT_PANEL_W).coerceIn(0f, 1f)
+        val y2 = (end.y / CUT_PANEL_H).coerceIn(0f, 1f)
         val horizontal = abs(dx) > abs(dy) * 1.5f
         val vertical = abs(dy) > abs(dx) * 1.5f
-        val dotUp = worldNormal.x * up.x + worldNormal.y * up.y + worldNormal.z * up.z
-        val dotRight = worldNormal.x * right.x + worldNormal.y * right.y + worldNormal.z * right.z
-        // 统一约定：keepPositive=true 在横线时保留上方，竖线时保留右侧
-        if (horizontal && dotUp < 0f) {
-            worldNormal = Vector3(-worldNormal.x, -worldNormal.y, -worldNormal.z)
+        val keepSide = when {
+            horizontal -> if (keepPositive) "above" else "below"
+            vertical -> if (keepPositive) "right" else "left"
+            else -> if (keepPositive) "above" else "below"
         }
-        if (vertical && dotRight < 0f) {
-            worldNormal = Vector3(-worldNormal.x, -worldNormal.y, -worldNormal.z)
-        }
-        val worldPoint = eye
-
-        // 世界平面转模型本地坐标（服务端要求模型坐标系）
-        val q = transform.quaternion
-        val qc = q.conjugate()
-        val sv = transform.scaleVector
-        val pos = transform.position
-        val rel = Vector3(worldPoint.x - pos.x, worldPoint.y - pos.y, worldPoint.z - pos.z)
-        val lp = qc.rotateVector(rel)
-        val localPoint = Vector3(lp.x / sv.x, lp.y / sv.y, lp.z / sv.z)
-        val ln = qc.rotateVector(worldNormal)
-        val localNormal = Vector3(ln.x / sv.x, ln.y / sv.y, ln.z / sv.z).normalize()
 
         cutBusy = true
         cutStatus = "切割中…"
         scope.launch {
             val cut = withContext(Dispatchers.IO) {
-                SharpClient.cut(
-                    id,
-                    listOf(localPoint.x, localPoint.y, localPoint.z),
-                    listOf(localNormal.x, localNormal.y, localNormal.z),
-                    keepPositive,
-                )
+                SharpClient.cut2d(id, listOf(x1, y1, x2, y2), keepSide)
             }
             if (cut.isFailure) {
                 cutStatus = "切割失败：${cut.exceptionOrNull()?.message}"
@@ -366,11 +324,7 @@ private fun ModelStage(model: SplatModel) {
 
             cutBusy = false
             cutMode = false
-            Log.i(
-                TAG,
-                "cut done id=$id keep=$keepPositive point=$localPoint normal=$localNormal " +
-                    "preview=${preview.getOrNull()?.absolutePath}",
-            )
+            Log.i(TAG, "cut2d done id=$id keep=$keepSide line=($x1,$y1)-($x2,$y2)")
             val bundle = Bundle().apply {
                 putString("modelPath", cutFile.absolutePath)
                 putString("modelTitle", model.title)
@@ -494,9 +448,30 @@ private fun ModelStage(model: SplatModel) {
                         }
                         if (model.fromStorage) {
                             Button(onClick = {
-                                cutMode = true
-                                cutStatus = ""
-                                applyTransform()
+                                val id = cutJobId()
+                                if (id == null) {
+                                    cutStatus = "示例模型不支持裁切"
+                                } else {
+                                    cutMode = true
+                                    cutBusy = true
+                                    cutStatus = "生成预览…"
+                                    cutPreviewBitmap = null
+                                    applyTransform()
+                                    scope.launch {
+                                        val preview = File(context.filesDir, "cuts/${id}.png")
+                                        val r = withContext(Dispatchers.IO) {
+                                            SharpClient.downloadPreview(id, preview)
+                                        }
+                                        if (r.isSuccess) {
+                                            cutPreviewBitmap = BitmapFactory.decodeFile(preview.absolutePath)
+                                            cutBusy = false
+                                            cutStatus = ""
+                                        } else {
+                                            cutStatus = "预览失败：${r.exceptionOrNull()?.message}"
+                                            cutBusy = false
+                                        }
+                                    }
+                                }
                             }) {
                                 Text("切割", fontSize = 20.sp)
                             }
@@ -546,6 +521,7 @@ private fun ModelStage(model: SplatModel) {
             ) {
                 if (cutMode) {
                     CutPanel(
+                        bitmap = cutPreviewBitmap,
                         busy = cutBusy,
                         status = cutStatus,
                         onCancel = {
@@ -661,6 +637,7 @@ private fun ModelStage(model: SplatModel) {
 
 @Composable
 private fun CutPanel(
+    bitmap: Bitmap?,
     busy: Boolean,
     status: String,
     onCancel: () -> Unit,
@@ -670,12 +647,28 @@ private fun CutPanel(
     var end by remember { mutableStateOf<Offset?>(null) }
     var ready by remember { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF111114))) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "切割预览",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                if (busy) "生成预览中…" else "预览不可用",
+                modifier = Modifier.align(Alignment.Center),
+                fontSize = 28.sp,
+                color = Color(0xCCFFFFFF),
+            )
+        }
+
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(busy) {
-                    if (busy) return@pointerInput
+                .pointerInput(busy, bitmap) {
+                    if (busy || bitmap == null) return@pointerInput
                     detectDragGestures(
                         onDragStart = { p ->
                             start = p
@@ -694,12 +687,6 @@ private fun CutPanel(
                     }
                 },
         ) {
-            // 轻轻标出画板范围，便于确认画线区域（不挡模型）
-            drawRoundRect(
-                color = Color(0x1AFFFFFF),
-                cornerRadius = CornerRadius(24f, 24f),
-                style = Stroke(width = 3f / CUT_PANEL_SCALE),
-            )
             val s = start
             val e = end
             if (s != null && e != null) {
@@ -722,14 +709,14 @@ private fun CutPanel(
 
         Column(
             modifier = Modifier
-                .align(Alignment.Center)
-                .offset(y = (-180).dp)
-                .background(Color(0x9917171B), RoundedCornerShape(18.dp))
+                .align(Alignment.TopCenter)
+                .padding(top = 24.dp)
+                .background(Color(0xCC17171B), RoundedCornerShape(18.dp))
                 .padding(horizontal = 22.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                "直接在模型上画线，松手选择保留哪一侧",
+                "在图片上画线，松手选择保留哪一侧",
                 fontSize = 22.sp,
                 color = Color.White,
             )
@@ -740,9 +727,9 @@ private fun CutPanel(
 
         Row(
             modifier = Modifier
-                .align(Alignment.Center)
-                .offset(y = 140.dp)
-                .background(Color(0x9917171B), RoundedCornerShape(18.dp))
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 24.dp)
+                .background(Color(0xCC17171B), RoundedCornerShape(18.dp))
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {

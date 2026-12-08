@@ -16,8 +16,22 @@ private const val TAG = "PhotoSplat"
 object SharpClient {
     const val BASE_URL = "http://192.168.5.61:8765"
 
-    /** 上传 JPEG，返回任务 id。 */
+    /** 上传 JPEG，返回任务 id。连接失败时自动重试，避免服务器刚重启时偶发失败。 */
     fun generate(jpeg: ByteArray): Result<String> = runCatching {
+        var last: Exception? = null
+        repeat(3) { attempt ->
+            try {
+                return@runCatching generateOnce(jpeg)
+            } catch (e: Exception) {
+                last = e
+                Log.w(TAG, "generate attempt ${attempt + 1} failed: ${e.message}")
+                if (attempt < 2) Thread.sleep(1500)
+            }
+        }
+        throw last ?: IllegalStateException("上传失败")
+    }
+
+    private fun generateOnce(jpeg: ByteArray): String {
         val conn = (URL("$BASE_URL/v1/generate").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -32,7 +46,7 @@ object SharpClient {
             ?.bufferedReader()?.use { it.readText() }.orEmpty()
         Log.i(TAG, "generate http=$code body=${body.take(300)}")
         if (code !in 200..299) error("HTTP $code: ${body.take(120)}")
-        parseId(body)
+        return parseId(body)
     }
 
     /** 轮询直到完成，[onProgress] 会拿到状态文本。 */
@@ -89,6 +103,19 @@ object SharpClient {
             put("normal", JSONArray(normal))
         }
         val text = postJson("/v1/cut", body)
+        JSONObject(text).optInt("gaussians", 0)
+    }
+
+    /** 在预览图上画线裁切：line 为归一化图像坐标 [x1,y1,x2,y2]，keep_side=above/below/left/right。 */
+    fun cut2d(id: String, line: List<Float>, keepSide: String): Result<Int> = runCatching {
+        val body = JSONObject().apply {
+            put("id", id)
+            put("line", JSONArray(line))
+            put("keep_side", keepSide)
+            put("view", "front")
+            put("size", 760)
+        }
+        val text = postJson("/v1/cut2d", body)
         JSONObject(text).optInt("gaussians", 0)
     }
 
