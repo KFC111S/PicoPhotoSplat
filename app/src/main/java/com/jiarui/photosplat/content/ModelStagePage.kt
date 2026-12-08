@@ -25,11 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -695,19 +693,21 @@ private fun CutPanel(
                     }
                 },
         ) {
-            drawRoundRect(
-                color = Color(0x33FFFFFF),
-                cornerRadius = CornerRadius(24f, 24f),
-                style = Stroke(width = 3f),
-            )
             val s = start
             val e = end
             if (s != null && e != null) {
                 drawLine(
+                    color = Color(0x55FF3B30),
+                    start = s,
+                    end = e,
+                    strokeWidth = 26f,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
                     color = Color(0xFFFF5252),
                     start = s,
                     end = e,
-                    strokeWidth = 10f,
+                    strokeWidth = 8f,
                     cap = StrokeCap.Round,
                 )
             }
@@ -715,40 +715,47 @@ private fun CutPanel(
 
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(24.dp)
-                .background(Color(0xCC17171B), RoundedCornerShape(20.dp))
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .align(Alignment.TopCenter)
+                .padding(top = 40.dp)
+                .background(Color(0x9917171B), RoundedCornerShape(18.dp))
+                .padding(horizontal = 22.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                "在面板上画一条线，松手后选择保留哪一侧",
-                fontSize = 24.sp,
+                "直接在模型上画线，松手选择保留哪一侧",
+                fontSize = 22.sp,
                 color = Color.White,
             )
             if (status.isNotEmpty()) {
-                Text(status, fontSize = 20.sp, color = Color(0xFF8CE0A0))
+                Text(status, fontSize = 18.sp, color = Color(0xFF8CE0A0))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (ready && !busy) {
-                    Button(onClick = { onApply(start!!, end!!, true) }) {
-                        Text("保留这一侧", fontSize = 20.sp)
-                    }
-                    Button(onClick = { onApply(start!!, end!!, false) }) {
-                        Text("反向保留", fontSize = 20.sp)
-                    }
-                    Button(onClick = {
-                        start = null
-                        end = null
-                        ready = false
-                    }) {
-                        Text("重画", fontSize = 20.sp)
-                    }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 36.dp)
+                .background(Color(0x9917171B), RoundedCornerShape(18.dp))
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (ready && !busy) {
+                Button(onClick = { onApply(start!!, end!!, true) }) {
+                    Text("保留这一侧", fontSize = 20.sp)
                 }
-                Button(onClick = onCancel, enabled = !busy) {
-                    Text("取消", fontSize = 20.sp)
+                Button(onClick = { onApply(start!!, end!!, false) }) {
+                    Text("反向保留", fontSize = 20.sp)
                 }
+                Button(onClick = {
+                    start = null
+                    end = null
+                    ready = false
+                }) {
+                    Text("重画", fontSize = 20.sp)
+                }
+            }
+            Button(onClick = onCancel, enabled = !busy) {
+                Text("取消", fontSize = 20.sp)
             }
         }
     }
