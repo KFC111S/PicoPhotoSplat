@@ -150,6 +150,9 @@ private fun ModelStage(model: SplatModel) {
     // 控制面板偏移（右/上，米）；默认关闭模型手势，避免误触选中模型
     var panelDragX by remember(model.id) { mutableFloatStateOf(0f) }
     var panelDragY by remember(model.id) { mutableFloatStateOf(0f) }
+    // 拖动面板的目标位置：实际位置在循环里平滑跟随，避免面板移动导致指针坐标反馈抖动
+    var panelTargetX by remember(model.id) { mutableFloatStateOf(0f) }
+    var panelTargetY by remember(model.id) { mutableFloatStateOf(0f) }
     // 照片 -> 粒子 -> 张开手展开模型（仿 PinchDrop）
     val pickup = remember(model.id) { PickupState() }
     var revealed by remember(model.id) { mutableStateOf(false) }
@@ -233,9 +236,9 @@ private fun ModelStage(model: SplatModel) {
             setQuaternion(baseQ)
             setPosition(
                 Vector3(
-                    eye.x + forward.x * 1.2f + right.x * panelDragX + up.x * panelDragY,
-                    eye.y - 0.5f + right.y * panelDragX + up.y * panelDragY,
-                    eye.z + forward.z * 1.2f + right.z * panelDragX + up.z * panelDragY,
+                    eye.x + forward.x * 1.1f + right.x * panelDragX + up.x * panelDragY,
+                    eye.y - 0.28f + right.y * panelDragX + up.y * panelDragY,
+                    eye.z + forward.z * 1.1f + right.z * panelDragX + up.z * panelDragY,
                 )
             )
         }
@@ -515,6 +518,14 @@ private fun ModelStage(model: SplatModel) {
                     else -> {}
                 }
             }
+            // 面板平滑跟随拖动目标，阻尼掉指针坐标反馈造成的左右抖动
+            val pdx = panelTargetX - panelDragX
+            val pdy = panelTargetY - panelDragY
+            if (abs(pdx) > 0.0005f || abs(pdy) > 0.0005f) {
+                panelDragX += pdx * 0.25f
+                panelDragY += pdy * 0.25f
+                applyTransform()
+            }
             delay(16)
         }
     }
@@ -577,6 +588,8 @@ private fun ModelStage(model: SplatModel) {
                         userRotation = Quat.identity()
                         panelDragX = 0f
                         panelDragY = 0f
+                        panelTargetX = 0f
+                        panelTargetY = 0f
                         applyTransform()
                     },
                     onCut = {
@@ -606,6 +619,8 @@ private fun ModelStage(model: SplatModel) {
                             userRotation = Quat.identity()
                             panelDragX = 0f
                             panelDragY = 0f
+                            panelTargetX = 0f
+                            panelTargetY = 0f
                             applyTransform()
                             Log.i(TAG, "recenter eye=$eye yaw=$yaw")
                         }
@@ -616,9 +631,8 @@ private fun ModelStage(model: SplatModel) {
                     },
                     onShowDirectly = { showDirectly() },
                     onPanelDrag = { dx, dy ->
-                        panelDragX = (panelDragX + dx).coerceIn(-0.9f, 0.9f)
-                        panelDragY = (panelDragY + dy).coerceIn(-0.7f, 0.7f)
-                        applyTransform()
+                        panelTargetX = (panelTargetX + dx).coerceIn(-0.9f, 0.9f)
+                        panelTargetY = (panelTargetY + dy).coerceIn(-0.7f, 0.7f)
                     },
                 )
             }
