@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -229,7 +230,7 @@ private fun ModelStage(model: SplatModel) {
                 )
             )
         }
-        panelEntity?.enabled = !cutMode
+        panelEntity?.enabled = true
 
         // 画线用的透明面板：放在视线前方 0.9m，切割时启用
         cutPanelEntity?.components[TransformComponent::class.java]?.apply {
@@ -712,8 +713,8 @@ private fun CutPanel(
 
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 40.dp)
+                .align(Alignment.Center)
+                .offset(y = (-180).dp)
                 .background(Color(0x9917171B), RoundedCornerShape(18.dp))
                 .padding(horizontal = 22.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -730,8 +731,8 @@ private fun CutPanel(
 
         Row(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 36.dp)
+                .align(Alignment.Center)
+                .offset(y = 140.dp)
                 .background(Color(0x9917171B), RoundedCornerShape(18.dp))
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
