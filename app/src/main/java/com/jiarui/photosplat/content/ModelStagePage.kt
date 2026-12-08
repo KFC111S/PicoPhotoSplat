@@ -25,6 +25,7 @@ import com.jiarui.photosplat.data.CutRequest
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
+import com.jiarui.photosplat.platform.exitToSharedSpace
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.GaussianSplattingComponent
@@ -231,7 +232,9 @@ private fun ModelStage(model: SplatModel) {
             )
         )
 
-        // 面板放在模型下方：视线前方 1.2m、低于眼睛；支持用户拖动并始终面向初始朝向
+        // 面板放在视线前方、略低于眼睛。
+        // 注意：面板底部不能压到视野最下方，那里是 PICO 系统底栏，
+        // 点击会被系统当成 home/关闭手势，导致 app 直接退回桌面（踩过坑）。
         panelEntity?.components[TransformComponent::class.java]?.apply {
             setQuaternion(baseQ)
             setPosition(
@@ -600,7 +603,8 @@ private fun ModelStage(model: SplatModel) {
                             CutRequest.request(id)
                             ModelSelection.stageOpen = false
                             scope.launch {
-                                runCatching { navigator.closeStage() }
+                                // 先退回共享空间，再开「生成」窗口
+                                navigator.exitToSharedSpace(context)
                                 navigator.openWindowContainer(
                                     SplatCatalog.UPLOAD_CONTAINER_ID,
                                     "upload",
@@ -627,12 +631,15 @@ private fun ModelStage(model: SplatModel) {
                     },
                     onExit = {
                         ModelSelection.stageOpen = false
-                        scope.launch { navigator.closeStage() }
+                        // 看完模型必须回到共享空间，否则 PICO 系统 UI 一直是隐藏的
+                        scope.launch { navigator.exitToSharedSpace(context) }
                     },
                     onShowDirectly = { showDirectly() },
                     onPanelDrag = { dx, dy ->
                         panelTargetX = (panelTargetX + dx).coerceIn(-0.9f, 0.9f)
-                        panelTargetY = (panelTargetY + dy).coerceIn(-0.7f, 0.7f)
+                        // 往下最多 0.3m：再低会压到 PICO 系统底栏，
+                        // 点击面板会被系统当成 home/关闭手势，app 直接回桌面
+                        panelTargetY = (panelTargetY + dy).coerceIn(-0.3f, 0.7f)
                     },
                 )
             }

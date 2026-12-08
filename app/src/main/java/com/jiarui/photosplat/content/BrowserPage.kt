@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.jiarui.photosplat.data.SpaceMode
+import com.jiarui.photosplat.platform.exitToSharedSpace
 import com.jiarui.photosplat.platform.captureWindow
 import com.jiarui.photosplat.platform.saveCapture
 import com.pico.spatial.ui.design.Button
@@ -104,7 +105,8 @@ fun BrowserPage(bundle: android.os.Bundle? = null) {
             if (SpaceMode.gestureMode) {
                 SpaceMode.exit()
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-                    navigator.closeStage()
+                    // 关掉浏览器用的空白 Stage 后回到共享空间，系统 UI 才会回来
+                    navigator.exitToSharedSpace(context)
                 }
             }
         }

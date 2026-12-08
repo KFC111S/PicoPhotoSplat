@@ -41,6 +41,7 @@ import com.jiarui.photosplat.data.AppAnchor
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
+import com.jiarui.photosplat.platform.exitToSharedSpace
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
@@ -161,7 +162,7 @@ fun GalleryPage() {
                     scope.launch {
                         // 先退出 Full Space 的模型 Stage，回到 Shared Space，
                         // 否则 PICO 系统界面会被 Full Space 挡住。
-                        runCatching { navigator.closeStage() }
+                        navigator.exitToSharedSpace(context)
                         navigator.openWindowContainer(SplatCatalog.UPLOAD_CONTAINER_ID, "upload", null)
                     }
                 }) {
@@ -171,7 +172,7 @@ fun GalleryPage() {
                     scope.launch {
                         // 先切 Full Space（手势需要），等空间切换完成再开窗口，
                         // 否则 WebView 会在切换过程中加载导致视频初始化失败。
-                        runCatching { navigator.closeStage() }
+                        navigator.exitToSharedSpace(context)
                         navigator.openStage(SplatCatalog.AMBIENT_STAGE_ID, StageStyle.Mixed)
                         com.jiarui.photosplat.data.SpaceMode.enter()
                         delay(1500)
