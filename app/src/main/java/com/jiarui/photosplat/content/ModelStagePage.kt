@@ -697,14 +697,14 @@ private fun CutPanel(
                     color = Color(0x55FF3B30),
                     start = s,
                     end = e,
-                    strokeWidth = 44f,
+                    strokeWidth = 26f,
                     cap = StrokeCap.Round,
                 )
                 drawLine(
                     color = Color(0xFFFF5252),
                     start = s,
                     end = e,
-                    strokeWidth = 14f,
+                    strokeWidth = 8f,
                     cap = StrokeCap.Round,
                 )
             }
