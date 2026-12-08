@@ -1,5 +1,6 @@
 package com.jiarui.photosplat.data
 
+import android.util.Base64
 import android.util.Log
 import java.io.File
 import java.net.HttpURLConnection
@@ -119,6 +120,37 @@ object SharpClient {
         JSONObject(text).optInt("gaussians", 0)
     }
 
+    /**
+     * 图文生图：以 [imageBytes]（PNG/JPEG，可空则用原始上传图）为底图，
+     * 按 [prompt] 改图并自动排队做一次 SHARP 重建。返回新任务 id 与改图 URL。
+     */
+    fun edit(
+        id: String,
+        prompt: String,
+        strength: Float = 0.55f,
+        imageBytes: ByteArray? = null,
+        removeBg: Boolean = false,
+    ): Result<EditResult> = runCatching {
+        val body = JSONObject().apply {
+            put("id", id)
+            put("prompt", prompt)
+            put("strength", strength)
+            if (imageBytes != null) {
+                put("image_b64", Base64.encodeToString(imageBytes, Base64.NO_WRAP))
+                put("remove_bg", removeBg)
+            }
+        }
+        val text = postJson("/v1/edit", body)
+        val json = JSONObject(text)
+        val newId = json.optString("id")
+        if (newId.isBlank()) error("响应里没有新任务 id: ${text.take(120)}")
+        EditResult(newId, json.optString("edited_url"))
+    }
+
+    /** 下载改图结果（edited_url 为服务端相对路径）。 */
+    fun downloadEdited(editedUrl: String, dest: File): Result<File> =
+        downloadUrl(BASE_URL + editedUrl, dest)
+
     /** 撤销该任务的所有裁切，恢复原始模型。 */
     fun resetCut(id: String): Result<Unit> = runCatching {
         val body = JSONObject().apply {
@@ -185,3 +217,6 @@ object SharpClient {
         return id ?: error("响应里没有任务 id: ${body.take(120)}")
     }
 }
+
+/** 图文生图结果：新任务 id + 改图预览的相对 URL。 */
+data class EditResult(val id: String, val editedUrl: String)

@@ -36,9 +36,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jiarui.photosplat.data.AppAnchor
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
+import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
@@ -55,6 +58,30 @@ fun GalleryPage() {
     val colors = PicoTheme.colorScheme
     val scope = rememberCoroutineScope()
 
+    // 记录应用启动时的头位：模型 Stage 的原点会跟着"打开 Stage 那一刻"的头位走，
+    // 这里把应用刚启动的位置/朝向固定下来，Stage 里再换算回去。
+    LaunchedEffect(Unit) {
+        if (AppAnchor.ready) return@LaunchedEffect
+        val hmd = HMDTrackingProvider()
+        hmd.start()
+        try {
+            repeat(60) {
+                val pose = hmd.latestData.hmdPose
+                if (pose.position != Vector3.ZERO) {
+                    AppAnchor.set(pose.position, pose.rotation.toEulerAngles().yaw)
+                    android.util.Log.i(
+                        "PhotoSplat",
+                        "app anchor ${pose.position} yaw=${pose.rotation.toEulerAngles().yaw}",
+                    )
+                    return@LaunchedEffect
+                }
+                delay(50)
+            }
+        } finally {
+            hmd.stop()
+        }
+    }
+
     // 调试入口：adb shell am start ... -e autoOpen tree 直接进入模型 Stage，无需在头显里点击。
     val autoOpen = remember {
         (context as? Activity)?.intent?.getStringExtra(SplatCatalog.EXTRA_AUTO_OPEN)
@@ -65,6 +92,7 @@ fun GalleryPage() {
         val bundle = Bundle().apply { putString(SplatCatalog.KEY_MODEL_ID, model.id) }
         ModelSelection.select(bundle)
         navigator.openStage(SplatCatalog.STAGE_ID, StageStyle.Mixed, bundle)
+        navigator.minimizeWindowContainer()
     }
 
 
@@ -81,6 +109,7 @@ fun GalleryPage() {
         }
         ModelSelection.select(bundle)
         navigator.openStage(SplatCatalog.STAGE_ID, StageStyle.Mixed, bundle)
+        navigator.minimizeWindowContainer()
     }
 
     // 调试入口：-e autoOpenBrowser true 直接打开浏览器窗口
@@ -121,6 +150,8 @@ fun GalleryPage() {
         if (!ModelSelection.stageOpen) {
             scope.launch {
                 navigator.openStage(SplatCatalog.STAGE_ID, StageStyle.Mixed, bundle)
+                // 画廊窗口会挡住 Stage 里的照片卡片，先最小化；退出 Stage 时恢复
+                navigator.minimizeWindowContainer()
             }
         }
     }
