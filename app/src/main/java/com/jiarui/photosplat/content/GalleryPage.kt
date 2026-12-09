@@ -169,16 +169,6 @@ fun GalleryPage() {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = {
                     scope.launch {
-                        // 先退出 Full Space 的模型 Stage，回到 Shared Space，
-                        // 否则 PICO 系统界面会被 Full Space 挡住。
-                        navigator.exitToSharedSpace(context)
-                        navigator.openWindowContainer(SplatCatalog.UPLOAD_CONTAINER_ID, "upload", null)
-                    }
-                }) {
-                    Text("生成", fontSize = 22.sp)
-                }
-                Button(onClick = {
-                    scope.launch {
                         // 先切 Full Space（手势需要），等空间切换完成再开窗口，
                         // 否则 WebView 会在切换过程中加载导致视频初始化失败。
                         navigator.exitToSharedSpace(context)

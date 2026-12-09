@@ -69,6 +69,14 @@ import kotlinx.coroutines.withContext
 private const val TAG = "PhotoSplat"
 private const val PANEL_ID = "model_panel"
 
+/**
+ * 默认窗口容器（拾境工作台画廊）的 id，
+ * 与 AndroidManifest.xml 里 `pico.spatial.windowcontainer.id` 的值一致。
+ *
+ * 打开模型时画廊被最小化了，退出时要用它把工作台恢复出来。
+ */
+private const val GALLERY_CONTAINER_ID = "YourPlanarWindowContainer"
+
 @Composable
 fun ModelStagePage(bundle: Bundle?) {
     DisposableEffect(Unit) {
@@ -191,12 +199,13 @@ private fun ModelStage(model: SplatModel) {
         // 面板放在视线前方、略低于眼睛。
         // 注意：面板底部不能压到视野最下方，那里是 PICO 系统底栏，
         // 点击会被系统当成 home/关闭手势，导致 app 直接退回桌面（踩过坑）。
+        // 面板比照片卡片更低：卡片抬到眼睛上方后，两者上下错开，互不遮挡。
         panelEntity?.components[TransformComponent::class.java]?.apply {
             setQuaternion(baseQ)
             setPosition(
                 Vector3(
                     eye.x + forward.x * 1.1f + right.x * panelDragX + up.x * panelDragY,
-                    eye.y - 0.28f + right.y * panelDragX + up.y * panelDragY,
+                    eye.y - 0.38f + right.y * panelDragX + up.y * panelDragY,
                     eye.z + forward.z * 1.1f + right.z * panelDragX + up.z * panelDragY,
                 )
             )
@@ -339,6 +348,10 @@ private fun ModelStage(model: SplatModel) {
                             CutRequest.request(id)
                             ModelSelection.stageOpen = false
                             scope.launch {
+                                // 同样先恢复画廊窗口（restore 要求 Stage 还开着），
+                                // 否则关掉 Stage 后工作台仍然是隐藏的
+                                val restored = navigator.restoreWindowContainer(GALLERY_CONTAINER_ID)
+                                Log.i(TAG, "restore gallery window=$restored")
                                 // 先退回共享空间，再开「生成」窗口
                                 navigator.exitToSharedSpace(context)
                                 navigator.openWindowContainer(
@@ -374,8 +387,15 @@ private fun ModelStage(model: SplatModel) {
                     },
                     onExit = {
                         ModelSelection.stageOpen = false
-                        // 看完模型必须回到共享空间，否则 PICO 系统 UI 一直是隐藏的
-                        scope.launch { navigator.exitToSharedSpace(context) }
+                        scope.launch {
+                            // 先把被最小化的画廊窗口恢复出来，再关闭 Stage：
+                            // SDK 规定 restoreWindowContainer 只有在 Stage 还开着时才生效，
+                            // 顺序反了会抛 "There is no stage open"，工作台就回不来了。
+                            val restored = navigator.restoreWindowContainer(GALLERY_CONTAINER_ID)
+                            Log.i(TAG, "restore gallery window=$restored")
+                            // 看完模型必须回到共享空间，否则 PICO 系统 UI 一直是隐藏的
+                            navigator.exitToSharedSpace(context)
+                        }
                     },
                     onShowDirectly = { controller.showDirectly() },
                     onPanelDrag = { dx, dy ->
@@ -534,9 +554,12 @@ private fun ModelStage(model: SplatModel) {
                     val cardForward = EulerAngles(0f, yaw, 0f).toQuat()
                         .rotateVector(Vector3(0f, 0f, -1f))
                     val cardPos = Vector3(
-                        eye.x + cardForward.x * 0.7f,
-                        eye.y - 0.15f,
-                        eye.z + cardForward.z * 0.7f,
+                        eye.x + cardForward.x * 0.9f,
+                        // 抬到眼睛略上方（比原来 +0.2m）并往远处挪 0.2m：
+                        // 避开挂在视线前方的提示面板，否则照片卡片会盖住面板，
+                        // 导致提示看不清、按钮点不到
+                        eye.y + 0.05f,
+                        eye.z + cardForward.z * 0.9f,
                     )
                     val assets = createPickupAssets(thumb, cardPos, yaw)
                     content.addEntity(assets.cardBack)

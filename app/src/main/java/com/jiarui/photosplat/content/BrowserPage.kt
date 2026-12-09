@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.jiarui.photosplat.data.BubbleController
 import com.jiarui.photosplat.data.SpaceMode
 import com.jiarui.photosplat.platform.exitToSharedSpace
 import com.jiarui.photosplat.platform.captureWindow
@@ -59,11 +61,26 @@ private const val DESKTOP_UA =
     "Mozilla/5.0 (X11; Linux x86_64; swan OS6.3.1 like Quest) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) PicoBrowser/5.0.0 Chrome/138.0.7204.55 VR Safari/537.36  OculusBrowser/7.0"
 
-/** 从 <video> 元素取当前帧为 JPEG dataURL（纯视频画面，不含弹幕/网页 UI）。 */
+/**
+ * 从"真正在播且可见"的 <video> 取当前帧为 JPEG dataURL（纯视频画面，无弹幕/网页 UI）。
+ *
+ * 必须同时满足：正在播放（!paused）、可见（在视口内且有实际尺寸）。
+ * 否则返回空串，让调用方降级成整窗截图——避免 B 站首页那些隐藏/自动播放的预览视频
+ * 被误当成"当前画面"截下来。
+ */
 private const val JS_VIDEO_FRAME = """
 (function(){
+  var vw = window.innerWidth, vh = window.innerHeight;
   var vids = [].slice.call(document.querySelectorAll('video')).filter(function(v){
-    return v.videoWidth > 0 && v.videoHeight > 0;
+    if (v.paused || v.ended) { return false; }
+    if (!(v.videoWidth > 0 && v.videoHeight > 0)) { return false; }
+    var r = v.getBoundingClientRect();
+    if (!(r.height > 0 && r.width > 0)) { return false; }
+    // 必须和视口有交集，且面积不能小到只是卡片预览
+    var overlapW = Math.min(r.right, vw) - Math.max(r.left, 0);
+    var overlapH = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+    if (overlapW <= 0 || overlapH <= 0) { return false; }
+    return overlapW * overlapH > 0.15 * vw * vh;
   });
   if (!vids.length) { return ''; }
   vids.sort(function(a, b){ return b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight; });
@@ -135,6 +152,10 @@ fun BrowserPage(bundle: android.os.Bundle? = null) {
             }
             shutter.play(MediaActionSound.SHUTTER_CLICK)
             shot = bitmap
+            // 气泡面板挂在 AMBIENT Stage 里（WindowContainer 内的 3D 内容会被裁掉），
+            // 交给 BubbleController，由它统一管理显示状态。
+            BubbleController.show(bitmap)
+            Log.i(TAG, "Bubble shown: ${BubbleController.state.visible}")
             shotTick += 1
             status = file?.let { "OK · 已截图 ${it.name}（$source）" } ?: "OK · 已截图（$source）"
             Log.i(TAG, "ok-gesture captured source=$source path=${file?.absolutePath}")

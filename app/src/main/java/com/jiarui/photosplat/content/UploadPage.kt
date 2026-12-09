@@ -39,6 +39,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jiarui.photosplat.data.BubbleController
 import com.jiarui.photosplat.data.CutRequest
 import com.jiarui.photosplat.data.CutSession
 import com.jiarui.photosplat.data.ModelSelection
@@ -90,6 +91,19 @@ fun UploadPage() {
     val editJobId = CutSession.jobId
         ?.takeIf { activeId == null || it == activeId }
         ?: activeId
+
+    // 浏览器气泡带过来的截图：进页面就自动加载成预览
+    LaunchedEffect(Unit) {
+        val path = BubbleController.consumePendingImage() ?: return@LaunchedEffect
+        val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(path) }
+        if (bmp != null) {
+            preview = bmp
+            pickedName = path
+            status = "已载入浏览器截图，点「生成 3D」开始重建"
+        } else {
+            status = "截图读取失败"
+        }
+    }
 
     // Activity 选图结果回传
     LaunchedEffect(com.jiarui.photosplat.platform.UploadPicker.uri) {
