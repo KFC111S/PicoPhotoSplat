@@ -41,6 +41,8 @@ import com.jiarui.photosplat.stage.offsetFor
 import com.jiarui.photosplat.stage.pxToMeters
 import com.jiarui.photosplat.stage.scaleFor
 import com.pico.spatial.core.ecs.CollisionComponent
+import com.pico.spatial.core.ecs.DrawOrderGroup
+import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.GaussianSplattingComponent
 import com.pico.spatial.core.ecs.InteractableComponent
@@ -264,6 +266,13 @@ private fun ModelStage(model: SplatModel) {
         return name.removeSuffix("_cut").takeIf { it.isNotBlank() }
     }
 
+    // 照片卡片阶段：把画廊/浏览器/生成工作台都收起来，避免挡住卡片；
+    // 退出模型（onExit）时再统一恢复。
+    LaunchedEffect(model.id) {
+        delay(900)   // 等 Stage 真正打开，minimize 才有效
+        hideOtherWindows(navigator)
+    }
+
     LaunchedEffect(model.id) {
         while (true) {
             controller.tick()
@@ -389,9 +398,10 @@ private fun ModelStage(model: SplatModel) {
                     onExit = {
                         ModelSelection.stageOpen = false
                         scope.launch {
-                            // 先把被最小化的画廊窗口恢复出来，再关闭 Stage：
+                            // 先把之前隐藏的窗口恢复出来，再关闭 Stage：
                             // SDK 规定 restoreWindowContainer 只有在 Stage 还开着时才生效，
-                            // 顺序反了会抛 "There is no stage open"，工作台就回不来了。
+                            // 顺序反了会抛 "There is no stage open"，窗口就回不来了。
+                            restoreOtherWindows(navigator)
                             val restored = navigator.restoreWindowContainer(GALLERY_CONTAINER_ID)
                             Log.i(TAG, "restore gallery window=$restored")
                             // 看完模型先回到共享空间，否则 PICO 系统 UI 一直是隐藏的
@@ -574,6 +584,14 @@ private fun ModelStage(model: SplatModel) {
                         eye.z + cardForward.z * 0.9f,
                     )
                     val assets = createPickupAssets(thumb, cardPos, yaw)
+                    // 让照片卡片渲染在控制面板之上（order 小的后画、显示在前）
+                    val bubbleOrder = DrawOrderGroup.create()
+                    assets.cardBack.components[DrawOrderGroupComponent::class.java] =
+                        DrawOrderGroupComponent(bubbleOrder, 1)
+                    assets.card.components[DrawOrderGroupComponent::class.java] =
+                        DrawOrderGroupComponent(bubbleOrder, 1)
+                    panelEntity?.components[DrawOrderGroupComponent::class.java] =
+                        DrawOrderGroupComponent(bubbleOrder, 2)
                     content.addEntity(assets.cardBack)
                     content.addEntity(assets.card)
                     assets.particles.forEach { content.addEntity(it) }
@@ -601,6 +619,35 @@ private fun ModelStage(model: SplatModel) {
     )
 }
 
+
+/** 卡片阶段隐藏其它窗口（窗口层永远盖在 3D 之上，不收起会挡住照片卡片）。 */
+private fun hideOtherWindows(navigator: com.pico.spatial.ui.platform.containers.SpatialNavigator) {
+    listOf(
+        SplatCatalog.BROWSER_CONTAINER_ID,
+        SplatCatalog.UPLOAD_CONTAINER_ID,
+        GALLERY_CONTAINER_ID,
+    ).forEach { id ->
+        val ok = runCatching { navigator.minimizeWindowContainer(id) }.getOrElse { false }
+        // 只有真正隐藏成功的才记下来，退出时恢复它
+        if (ok) SpaceMode.rememberHidden(id)
+        Log.i(TAG, "hide window $id = $ok")
+    }
+    if (runCatching { navigator.minimizeWindowContainer() }.getOrElse { false }) {
+        SpaceMode.rememberHidden(GALLERY_CONTAINER_ID)
+    }
+}
+
+/** 退出模型时把之前隐藏的窗口恢复回去。 */
+private fun restoreOtherWindows(navigator: com.pico.spatial.ui.platform.containers.SpatialNavigator) {
+    SpaceMode.takeHidden().forEach { id ->
+        val restored = runCatching { navigator.restoreWindowContainer(id) }.getOrElse { false }
+        if (!restored) {
+            // 窗口在 Stage 里被关掉了，restore 无效，直接重新打开
+            runCatching { navigator.openWindowContainer(id, null, null) }
+        }
+        Log.i(TAG, "restore window $id restored=$restored")
+    }
+}
 
 /** 读取模型缩略图作为拾取用的照片卡片（本地生成模型用 jpg，内置模型用 assets）。 */
 private fun loadThumbBitmap(context: android.content.Context, model: SplatModel): Bitmap? {

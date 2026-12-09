@@ -31,4 +31,18 @@ object SpaceMode {
     fun onBrowserClosed() {
         browserOpen = false
     }
+
+    /** 进模型前被我们隐藏的窗口 id，退出时要按原样恢复。 */
+    private val hiddenWindows = mutableListOf<String>()
+
+    fun rememberHidden(id: String) {
+        if (!hiddenWindows.contains(id)) hiddenWindows.add(id)
+    }
+
+    /** 取出并清空隐藏列表（谁来恢复谁负责消费）。 */
+    fun takeHidden(): List<String> {
+        val copy = hiddenWindows.toList()
+        hiddenWindows.clear()
+        return copy
+    }
 }

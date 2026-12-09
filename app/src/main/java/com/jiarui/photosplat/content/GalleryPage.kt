@@ -69,6 +69,8 @@ fun GalleryPage() {
         val bundle = Bundle().apply { putString(SplatCatalog.KEY_MODEL_ID, model.id) }
         ModelSelection.select(bundle)
         navigator.openStage(SplatCatalog.STAGE_ID, StageStyle.Mixed, bundle)
+        // 画廊窗口会挡住 Stage 里的照片卡片，先最小化；退出 Stage 时恢复
+        navigator.minimizeWindowContainer()
     }
 
 

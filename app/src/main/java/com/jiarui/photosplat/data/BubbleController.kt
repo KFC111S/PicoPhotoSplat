@@ -74,6 +74,15 @@ object BubbleController {
             android.util.Log.i("PhotoSplat", "bubble image saved: ${saved.absolutePath}")
             pendingImagePath = saved.absolutePath
             state = BubbleUiState()
+
+            // 之前进模型时被我们藏起来的窗口（画廊/浏览器等）在这里恢复，
+            // 否则用户离开模型后可能一个窗口都不剩
+            SpaceMode.takeHidden().forEach { id ->
+                val restored = runCatching { navigator.restoreWindowContainer(id) }.getOrElse { false }
+                if (!restored) runCatching { navigator.openWindowContainer(id, null, null) }
+                android.util.Log.i("PhotoSplat", "bubble restore window $id = $restored")
+            }
+
             navigator.openWindowContainer(SplatCatalog.UPLOAD_CONTAINER_ID, "upload", null)
         }
     }
