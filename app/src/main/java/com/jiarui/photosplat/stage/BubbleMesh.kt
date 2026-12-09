@@ -30,7 +30,7 @@ private const val AMP_IN = 0.005f
  * 这样蠕动很明显，但最小半径始终 ≈ 0.988 倍基础半径，
  * 永远大于内芯图片（见 Main.kt 的球壳半径 / 图片半径），不会穿模。
  */
-private fun wobble(dir: Vector3, time: Float): Float {
+internal fun wobble(dir: Vector3, time: Float): Float {
     // 用方向向量本身当空间相位，让波纹沿球面「跑」起来
     val w1 = sin(time * 1.6f + dir.x * 2.4f + dir.y * 1.7f)
     val w2 = sin(time * 2.3f + dir.z * 3.1f - dir.y * 2.2f)

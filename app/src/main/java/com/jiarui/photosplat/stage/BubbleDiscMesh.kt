@@ -7,6 +7,8 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+// 复用球壳的蠕动波形，保证图片和外壳同步变形
+
 /**
  * 纯平圆盘网格（z 恒为 0），用来承载内芯图片。
  *
@@ -17,7 +19,13 @@ import kotlin.math.sin
  * UV 按「包围正方形」映射：u = 0.5 + x/(2r)，v = 0.5 + y/(2r)，
  * 所以方形截图裁成圆形，画面不拉伸、不扭曲。
  */
-fun buildFlatDisc(radius: Float, segments: Int = 72, rings: Int = 10): MeshModel {
+fun buildFlatDisc(
+    radius: Float,
+    segments: Int = 48,
+    rings: Int = 8,
+    time: Float = 0f,
+    wobbleScale: Float = 0.9f,
+): MeshModel {
     val positions = ArrayList<Vector3>()
     val normals = ArrayList<Vector3>()
     val uvs = ArrayList<Vector2>()
@@ -30,8 +38,13 @@ fun buildFlatDisc(radius: Float, segments: Int = 72, rings: Int = 10): MeshModel
         val rr = radius * i / rings
         for (j in 0 until segments) {
             val a = 2f * PI.toFloat() * j / segments
-            val x = rr * cos(a)
-            val y = rr * sin(a)
+            val ca = cos(a)
+            val sa = sin(a)
+            // 让圆盘边缘跟着球壳一起蠕动：半径按方向做同样的波形扰动，
+            // 视觉上就是图片被玻璃「拉着」变形，而不是一张硬圆片
+            val factor = 1f + (wobble(Vector3(ca, sa, 0f), time) - 1f) * wobbleScale
+            val x = rr * ca * factor
+            val y = rr * sa * factor
             positions.add(Vector3(x, y, 0f))
             normals.add(Vector3(0f, 0f, 1f))
             uvs.add(Vector2(0.5f + x / (2f * radius), 0.5f + y / (2f * radius)))

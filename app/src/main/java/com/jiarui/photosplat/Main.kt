@@ -88,6 +88,9 @@ private const val SHELL_RADIUS = 0.16f
  */
 private const val IMAGE_DISC_RADIUS = 0.15f
 
+/** 球内薄雾球半径：略小于外壳（0.16），刚好贴在内壁内侧。 */
+private const val HAZE_RADIUS = 0.155f
+
 /** 截图贴到球面前要做旋转/镜像：球面 UV 和平面图坐标系不一致，先在这里摆正。 */
 // 内芯现在是自己生成的圆盘网格（UV 是常规 u→右、v→上），不需要再旋转
 private const val TEXTURE_ROTATE_DEG = 0f
@@ -205,6 +208,8 @@ private fun AmbientBubbleStage() {
     var glassPlaneMaterial by remember { mutableStateOf<UnlitMaterial?>(null) }
     // 球壳网格：每帧 replaceWithMeshModel 做顶点级蠕动
     var bubbleShellMesh by remember { mutableStateOf<MeshResource?>(null) }
+    // 内芯圆盘网格：同样每帧重建，边缘跟着外壳一起被「拉伸」
+    var bubbleImageMesh by remember { mutableStateOf<MeshResource?>(null) }
     // UI 只读逻辑层状态，不持有任何业务状态
     val bubble = BubbleController.state
 
@@ -374,12 +379,14 @@ private fun AmbientBubbleStage() {
                     setBaseColor(Color4(1f, 1f, 1f, 1f))
                 }
                 glassPlaneMaterial = planeMaterial
-                // 内芯：纯平圆盘（z=0），铺满气泡正面，UV 按包围方形映射，画面不拉伸
+                // 内芯：纯平圆盘（z=0），铺满气泡正面，UV 按包围方形映射，画面不拉伸；
+                // 网格会在主循环里按同样的波形重建，让图片边缘跟着球壳一起蠕动
                 val imageMesh = MeshResource.createWithMeshModel(
                     buildFlatDisc(IMAGE_DISC_RADIUS),
                     null,
                     "bubble_image_disc",
                 )
+                bubbleImageMesh = imageMesh
                 val plane = Entity()
                 plane.components[ModelComponent::class.java] =
                     ModelComponent(imageMesh, planeMaterial)
@@ -391,17 +398,17 @@ private fun AmbientBubbleStage() {
                     DrawOrderGroupComponent(drawOrderGroup, 1)
                 root.addChild(plane)
 
-                // 球内薄雾：一层很淡的白色球，夹在图和外壳之间，
-                // 让图片看起来「浸」在玻璃里，而不是漂浮在外壳内壁上
+                // 球内薄雾：贴着外壳内壁的半透明白球，盖在图片前面，
+                // 让画面像「隔着一层介质」而不是实心贴纸
                 val hazeMaterial = PhysicallyBasedMaterial.create(BlendingMode.TRANSPARENT).apply {
                     setBaseColor(Color4(1f, 1f, 1f, 1f))
-                    setOpacity(0.06f)
-                    setRoughness(0.6f)
+                    setOpacity(0.15f)
+                    setRoughness(0.5f)
                     setMetallic(0f)
                 }
                 val haze = Entity()
                 haze.components[ModelComponent::class.java] =
-                    ModelComponent(MeshResource.createSphere(0.135f), hazeMaterial)
+                    ModelComponent(MeshResource.createSphere(HAZE_RADIUS), hazeMaterial)
                 haze.components[DrawOrderGroupComponent::class.java] =
                     DrawOrderGroupComponent(drawOrderGroup, 3)
                 root.addChild(haze)
@@ -455,6 +462,10 @@ private fun AmbientBubbleStage() {
                 if (frame % 2 == 0) {
                     runCatching {
                         bubbleShellMesh?.replaceWithMeshModel(buildBubbleMesh(SHELL_RADIUS, time), null)
+                        bubbleImageMesh?.replaceWithMeshModel(
+                            buildFlatDisc(IMAGE_DISC_RADIUS, time = time),
+                            null,
+                        )
                     }.onFailure {
                         android.util.Log.e("PhotoSplat", "bubble mesh update failed", it)
                     }
