@@ -45,6 +45,7 @@ import com.jiarui.photosplat.data.CutSession
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SharpClient
 import com.jiarui.photosplat.data.SplatCatalog
+import com.jiarui.photosplat.data.UploadController
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
@@ -62,6 +63,8 @@ fun UploadPage() {
     val context = LocalContext.current
     val navigator = LocalSpatialNavigator.current
     val scope = rememberCoroutineScope()
+    // 状态与逻辑都在 Controller 里，UI 只读状态、只调方法
+    val uploadController = remember { UploadController() }
 
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var pickedName by remember { mutableStateOf("") }
@@ -399,7 +402,8 @@ fun UploadPage() {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("拾境工作台 · 生成", fontSize = 36.sp, color = Color.White)
-        Text(status, fontSize = 18.sp, color = Color(0xFF8CE0A0))
+        // 风格化期间沿用原来的状态行文案，不额外增加元素
+        Text(if (uploadController.isStyling) "上传中…" else status, fontSize = 18.sp, color = Color(0xFF8CE0A0))
 
         if (cutMode) {
             CutEditor(
@@ -533,11 +537,14 @@ fun UploadPage() {
                         val bmp = preview
                         if (bmp == null) {
                             status = "请先选择照片"
-                        } else {
-                            startFrom(bmp, pickedName)
+                        } else if (!uploadController.isStyling && !busy) {
+                            // 后台先跑风格化，结果直接接上真实重建，界面不额外提示
+                            uploadController.startStyling(bmp, prompt) { styled ->
+                                startFrom(styled, pickedName)
+                            }
                         }
                     },
-                ) { Text(if (busy) "处理中…" else "生成 3D", fontSize = 20.sp) }
+                ) { Text(if (busy || uploadController.isStyling) "处理中…" else "生成 3D", fontSize = 20.sp) }
                 Button(onClick = { navigator.closeWindowContainer() }) { Text("关闭", fontSize = 20.sp) }
             }
         }
