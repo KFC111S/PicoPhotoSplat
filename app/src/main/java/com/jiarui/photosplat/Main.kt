@@ -358,6 +358,8 @@ private fun AmbientBubbleStage() {
                     setOpacity(0.22f)
                     setRoughness(0.05f)
                     setMetallic(0f)
+                    // 半透明层不写深度，否则会把后面同样半透明的图片挡掉
+                    setDepthWrite(false)
                 }
                 // 球壳用可重建顶点的网格：每帧按噪声位移顶点，做真正的表面蠕动
                 val shellMesh = MeshResource.createWithMeshModel(
@@ -374,9 +376,13 @@ private fun AmbientBubbleStage() {
                 // 内芯缩到 0.18m，绝对方角不露出球外；
                 // 贴图带圆形 alpha 遮罩 + TRANSPARENT 混合，图片边缘自然融进球里
                 // 用 Unlit：不受场景光照衰减影响，球内画面保持原亮度
-                // 回到最稳定的组合：不透明材质 + 原生平面，图片清晰不变形
-                val planeMaterial = UnlitMaterial.create(BlendingMode.OPAQUE).apply {
+                // 内芯半透明：透过图片能看到球壳的反光和背后的环境，更像「浸在玻璃里」。
+                // 圆形是几何裁剪出来的，不需要 alpha 遮罩，所以不会出现黑边；
+                // 渲染顺序由 DrawOrderGroup 固定，也不会和球壳互相插队。
+                val planeMaterial = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
                     setBaseColor(Color4(1f, 1f, 1f, 1f))
+                    setOpacity(0.75f)
+                    setDepthWrite(false)
                 }
                 glassPlaneMaterial = planeMaterial
                 // 内芯：纯平圆盘（z=0），铺满气泡正面，UV 按包围方形映射，画面不拉伸；
@@ -405,6 +411,7 @@ private fun AmbientBubbleStage() {
                     setOpacity(0.15f)
                     setRoughness(0.5f)
                     setMetallic(0f)
+                    setDepthWrite(false)
                 }
                 val haze = Entity()
                 haze.components[ModelComponent::class.java] =
@@ -458,16 +465,25 @@ private fun AmbientBubbleStage() {
 
                 // 形状一直在变：三轴各自叠两个不同频率的正弦（不等比缩放），
                 // 像肥皂泡被气流推着慢慢鼓动；叠加后不会周期性「回正」得太明显
-                // 顶点级蠕动：每 2 帧重建一次球壳网格（30fps 左右，够平滑又不太吃性能）
+                // 顶点级蠕动：球壳每 2 帧重建一次。
+                // 内芯圆盘错开帧、且降到每 8 帧重建一次 —— 两个网格同帧重建会把渲染打乱。
                 if (frame % 2 == 0) {
                     runCatching {
                         bubbleShellMesh?.replaceWithMeshModel(buildBubbleMesh(SHELL_RADIUS, time), null)
+                    }.onFailure {
+                        android.util.Log.e("PhotoSplat", "bubble shell mesh update failed", it)
+                    }
+                }
+                // 用奇偶帧和球壳错开：两者都是每 2 帧更新（约 30fps，够顺滑），
+                // 但永不同帧重建，避免渲染被打乱
+                if (frame % 2 == 1) {
+                    runCatching {
                         bubbleImageMesh?.replaceWithMeshModel(
                             buildFlatDisc(IMAGE_DISC_RADIUS, time = time),
                             null,
                         )
                     }.onFailure {
-                        android.util.Log.e("PhotoSplat", "bubble mesh update failed", it)
+                        android.util.Log.e("PhotoSplat", "bubble image mesh update failed", it)
                     }
                 }
 

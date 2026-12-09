@@ -25,6 +25,13 @@ fun buildFlatDisc(
     rings: Int = 8,
     time: Float = 0f,
     wobbleScale: Float = 0.9f,
+    /**
+     * 球面放大（水中折射感）：UV 半径 = 0.5 * s^edgeStretch。
+     * 指数 > 1 时，靠近中心的一段几何只采样很小的贴图范围 → 中心被放大；
+     * 到边缘采样半径迅速逼近 0.5 → 边缘内容被压缩变小（像透过玻璃球看）。
+     * 1.0 = 不变形，1.3~1.5 比较自然。
+     */
+    edgeStretch: Float = 1.35f,
 ): MeshModel {
     val positions = ArrayList<Vector3>()
     val normals = ArrayList<Vector3>()
@@ -47,7 +54,10 @@ fun buildFlatDisc(
             val y = rr * sa * factor
             positions.add(Vector3(x, y, 0f))
             normals.add(Vector3(0f, 0f, 1f))
-            uvs.add(Vector2(0.5f + x / (2f * radius), 0.5f + y / (2f * radius)))
+            // 拉伸映射：几何半径 s∈[0,1] → 贴图半径 s^edgeStretch * 0.5
+            val s = i.toFloat() / rings
+            val uvR = 0.5f * Math.pow(s.toDouble(), edgeStretch.toDouble()).toFloat()
+            uvs.add(Vector2(0.5f + ca * uvR, 0.5f + sa * uvR))
         }
     }
 
