@@ -595,17 +595,7 @@ private fun ModelStage(model: SplatModel) {
                     content.addEntity(assets.cardBack)
                     content.addEntity(assets.card)
                     assets.particles.forEach { content.addEntity(it) }
-                    controller.state.card = assets.card
-                    controller.state.cardBack = assets.cardBack
-                    controller.state.particleEntities = assets.particles
-                    controller.state.resources = assets.resources
-                    controller.state.dots = assets.dots
-                    controller.state.cardCenter = assets.cardCenter
-                    controller.state.cardHalfW = assets.cardHalfW
-                    controller.state.cardHalfH = assets.cardHalfH
-                    controller.state.cardRight = assets.cardRight
-                    controller.state.cardUp = assets.cardUp
-                    controller.state.cardNormal = assets.cardNormal
+                    controller.attachCard(assets)
                 }
             }
 
