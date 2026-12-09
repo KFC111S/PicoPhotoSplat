@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import com.jiarui.photosplat.data.AppAnchor
 import com.jiarui.photosplat.data.CutRequest
 import com.jiarui.photosplat.data.ModelSelection
+import com.jiarui.photosplat.data.SpaceMode
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.data.SplatModel
 import com.jiarui.photosplat.platform.exitToSharedSpace
@@ -393,8 +394,19 @@ private fun ModelStage(model: SplatModel) {
                             // 顺序反了会抛 "There is no stage open"，工作台就回不来了。
                             val restored = navigator.restoreWindowContainer(GALLERY_CONTAINER_ID)
                             Log.i(TAG, "restore gallery window=$restored")
-                            // 看完模型必须回到共享空间，否则 PICO 系统 UI 一直是隐藏的
+                            // 看完模型先回到共享空间，否则 PICO 系统 UI 一直是隐藏的
                             navigator.exitToSharedSpace(context)
+
+                            // 但浏览器窗口还开着的话，OK 手势必须有 Full Space 才能拿到手部数据，
+                            // 所以退出模型后要把 AMBIENT Stage 重新打开，别把浏览器的独占模式带走。
+                            if (SpaceMode.browserOpen) {
+                                navigator.openStage(
+                                    SplatCatalog.AMBIENT_STAGE_ID,
+                                    com.pico.spatial.ui.platform.containers.StageStyle.Mixed,
+                                )
+                                SpaceMode.enter()
+                                Log.i(TAG, "browser still open → re-enter full space for OK gesture")
+                            }
                         }
                     },
                     onShowDirectly = { controller.showDirectly() },

@@ -17,8 +17,15 @@ private const val TAG = "PhotoSplat"
 /** OK 手势判定阈值（实测：OK 时 gap≈0.005、index/middle≈0.65；放松时 gap≈0.04、index/middle≈1.0）。 */
 private const val OK_GAP_RATIO = 0.28f
 private const val OK_RELEASE_GAP_RATIO = 0.34f
-private const val OK_CURL_RATIO = 0.90f
+private const val OK_CURL_RATIO = 0.85f
 private const val OK_RELEASE_CURL_RATIO = 0.95f
+
+/**
+ * 中指伸展比：OK 时中指伸直、明显比食指长（实测 mid/idx ≈ 1.5）；
+ * 普通捏合时食指也往拇指收，mid/idx ≈ 1.0~1.15。
+ * 用这个比值把「捏合」和「OK」区分开。
+ */
+private const val OK_MIDDLE_EXTEND_RATIO = 1.25f
 private const val OK_HOLD_MS = 180L
 private const val OK_RELEASE_MS = 300L
 
@@ -75,13 +82,20 @@ fun OkGestureDetector(onTrigger: () -> Unit) {
                 var palm = 0f
                 var indexReach = 0f
                 var middleReach = 0f
+                var ringReach = 0f
+                var littleReach = 0f
                 tracked.forEach { hand ->
                     val wrist = hand[HandJoint.Index.WRIST].position
                     val g = (hand[HandJoint.Index.THUMB_TIP].position - hand[HandJoint.Index.INDEX_TIP].position).length()
                     val p = (hand[HandJoint.Index.MIDDLE_PROXIMAL].position - wrist).length()
                     val idx = (hand[HandJoint.Index.INDEX_TIP].position - wrist).length()
                     val mid = (hand[HandJoint.Index.MIDDLE_TIP].position - wrist).length()
-                    if (g < OK_GAP_RATIO * p && idx < OK_CURL_RATIO * mid) {
+                    val ring = (hand[HandJoint.Index.RING_TIP].position - wrist).length()
+                    val little = (hand[HandJoint.Index.LITTLE_TIP].position - wrist).length()
+                    ringReach = ring
+                    littleReach = little
+                    val middleExtended = mid > OK_MIDDLE_EXTEND_RATIO * idx
+                    if (g < OK_GAP_RATIO * p && idx < OK_CURL_RATIO * mid && middleExtended) {
                         isOk = true
                         gap = g
                         palm = p
@@ -97,6 +111,7 @@ fun OkGestureDetector(onTrigger: () -> Unit) {
                         TAG,
                         "hands=${tracked.size} gap=${"%.3f".format(gap)} " +
                             "idx=${"%.3f".format(indexReach)} mid=${"%.3f".format(middleReach)} " +
+                            "ring=${"%.3f".format(ringReach)} little=${"%.3f".format(littleReach)} " +
                             "ok=$isOk rel=$released armed=$armed held=${now - closedSince}ms",
                     )
                 }

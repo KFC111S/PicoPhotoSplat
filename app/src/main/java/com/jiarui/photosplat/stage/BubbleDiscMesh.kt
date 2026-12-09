@@ -31,7 +31,7 @@ fun buildFlatDisc(
      * 到边缘采样半径迅速逼近 0.5 → 边缘内容被压缩变小（像透过玻璃球看）。
      * 1.0 = 不变形，1.3~1.5 比较自然。
      */
-    edgeStretch: Float = 1.35f,
+    edgeStretch: Float = 0.7f,
 ): MeshModel {
     val positions = ArrayList<Vector3>()
     val normals = ArrayList<Vector3>()

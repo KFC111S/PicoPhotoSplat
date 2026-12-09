@@ -12,11 +12,23 @@ object SpaceMode {
     var gestureMode by mutableStateOf(false)
         private set
 
+    /** 浏览器窗口是否开着（它依赖 Full Space 才有手势数据）。 */
+    var browserOpen by mutableStateOf(false)
+        private set
+
     fun enter() {
         gestureMode = true
     }
 
     fun exit() {
         gestureMode = false
+    }
+
+    fun onBrowserOpened() {
+        browserOpen = true
+    }
+
+    fun onBrowserClosed() {
+        browserOpen = false
     }
 }

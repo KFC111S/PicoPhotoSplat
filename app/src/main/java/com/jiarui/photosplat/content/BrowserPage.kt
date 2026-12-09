@@ -117,7 +117,9 @@ fun BrowserPage(bundle: android.os.Bundle? = null) {
     var flash by remember { mutableFloatStateOf(0f) }
 
     DisposableEffect(Unit) {
+        SpaceMode.onBrowserOpened()
         onDispose {
+            SpaceMode.onBrowserClosed()
             shutter.release()
             if (SpaceMode.gestureMode) {
                 SpaceMode.exit()
