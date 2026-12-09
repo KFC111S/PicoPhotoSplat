@@ -33,6 +33,7 @@ import com.jiarui.photosplat.stage.PickupController
 import com.jiarui.photosplat.stage.PickupHost
 import com.jiarui.photosplat.stage.Placement
 import com.jiarui.photosplat.stage.SCENE_MIN_DISTANCE
+import com.jiarui.photosplat.stage.StageLayout
 import com.jiarui.photosplat.stage.TARGET_DISTANCE
 import com.jiarui.photosplat.stage.awaitHeadPose
 import com.jiarui.photosplat.stage.createPickupAssets
@@ -155,8 +156,6 @@ private fun ModelStage(model: SplatModel) {
         val s = placement.scale * zoom
         val baseQ = EulerAngles(0f, yaw, 0f).toQuat()
         val forward = baseQ.rotateVector(Vector3(0f, 0f, -1f))
-        val right = baseQ.rotateVector(Vector3(1f, 0f, 0f))
-        val up = baseQ.rotateVector(Vector3(0f, 1f, 0f))
 
         // 数据朝向不一定一致（生成的模型 z 为正、内置 spz 为负），
         // 先按中心 z 的符号决定是否翻转 z；SHARP PLY 是 OpenCV（y 向下），内置 spz 已是 y 向上
@@ -199,19 +198,13 @@ private fun ModelStage(model: SplatModel) {
             )
         )
 
-        // 面板放在视线前方、略低于眼睛。
-        // 注意：面板底部不能压到视野最下方，那里是 PICO 系统底栏，
-        // 点击会被系统当成 home/关闭手势，导致 app 直接退回桌面（踩过坑）。
-        // 面板比照片卡片更低：卡片抬到眼睛上方后，两者上下错开，互不遮挡。
-        panelEntity?.components[TransformComponent::class.java]?.apply {
-            setQuaternion(baseQ)
-            setPosition(
-                Vector3(
-                    eye.x + forward.x * 1.1f + right.x * panelDragX + up.x * panelDragY,
-                    eye.y - 0.38f + right.y * panelDragX + up.y * panelDragY,
-                    eye.z + forward.z * 1.1f + right.z * panelDragX + up.z * panelDragY,
-                )
-            )
+        // 面板的位置/朝向由 StageLayout 统一计算（距离/下沉量集中在那里）。
+        // 注意：面板底部不能压到 PICO 系统底栏，否则点击会被当成 home 手势。
+        StageLayout.applyPanelTransform(eye, yaw, panelDragX, panelDragY) { position, rotation ->
+            panelEntity?.components[TransformComponent::class.java]?.apply {
+                setQuaternion(rotation)
+                setPosition(position)
+            }
         }
         panelEntity?.enabled = true
     }
@@ -572,17 +565,8 @@ private fun ModelStage(model: SplatModel) {
                 }
 
                 if (thumb != null && !controller.hasCard) {
-                    // 照片放在当前 yaw 的前方 0.7m（不能直接用世界 -Z）
-                    val cardForward = EulerAngles(0f, yaw, 0f).toQuat()
-                        .rotateVector(Vector3(0f, 0f, -1f))
-                    val cardPos = Vector3(
-                        eye.x + cardForward.x * 0.9f,
-                        // 抬到眼睛略上方（比原来 +0.2m）并往远处挪 0.2m：
-                        // 避开挂在视线前方的提示面板，否则照片卡片会盖住面板，
-                        // 导致提示看不清、按钮点不到
-                        eye.y + 0.05f,
-                        eye.z + cardForward.z * 0.9f,
-                    )
+                    // 卡片位置由 StageLayout 统一计算（距离/高度常量集中在那里）
+                    val cardPos = StageLayout.cardPose(eye, yaw)
                     val assets = createPickupAssets(thumb, cardPos, yaw)
                     // 让照片卡片渲染在控制面板之上（order 小的后画、显示在前）
                     val bubbleOrder = DrawOrderGroup.create()
