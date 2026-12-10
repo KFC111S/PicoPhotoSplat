@@ -9,13 +9,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
@@ -429,37 +430,52 @@ fun UploadPage() {
                 },
             )
         } else if (preview != null || cutPreview != null || editedBitmap != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
                 preview?.let { bmp ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text("原图", fontSize = 18.sp, color = Color(0xFFB0B0B8))
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "原图",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(160.dp),
+                            modifier = Modifier.widthIn(max = 180.dp).aspectRatio(1f),
                         )
                     }
                 }
                 cutPreview?.let { bmp ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text("切割结果 · AI 改图素材", fontSize = 18.sp, color = Color(0xFF8CE0A0))
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "切割结果",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(160.dp),
+                            modifier = Modifier.widthIn(max = 180.dp).aspectRatio(1f),
                         )
                     }
                 }
                 editedBitmap?.let { bmp ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text("AI 改图 · 新场景", fontSize = 18.sp, color = Color(0xFFFFC46B))
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "AI 改图",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(160.dp),
+                            modifier = Modifier.widthIn(max = 180.dp).aspectRatio(1f),
                         )
                     }
                 }
@@ -576,7 +592,8 @@ private fun CutEditor(
 
         Box(
             modifier = Modifier
-                .size(340.dp)
+                .widthIn(max = 340.dp)
+                .aspectRatio(1f)
                 .background(Color(0xFF1A1A1E)),
         ) {
             if (bitmap != null) {
