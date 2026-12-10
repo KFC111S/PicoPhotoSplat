@@ -429,37 +429,37 @@ fun UploadPage() {
                 },
             )
         } else if (preview != null || cutPreview != null || editedBitmap != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 preview?.let { bmp ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("原图", fontSize = 16.sp, color = Color(0xFFB0B0B8))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("原图", fontSize = 18.sp, color = Color(0xFFB0B0B8))
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "原图",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(180.dp),
+                            modifier = Modifier.size(160.dp),
                         )
                     }
                 }
                 cutPreview?.let { bmp ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("切割结果 · AI 改图素材", fontSize = 16.sp, color = Color(0xFF8CE0A0))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("切割结果 · AI 改图素材", fontSize = 18.sp, color = Color(0xFF8CE0A0))
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "切割结果",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(180.dp),
+                            modifier = Modifier.size(160.dp),
                         )
                     }
                 }
                 editedBitmap?.let { bmp ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("AI 改图 · 新场景", fontSize = 16.sp, color = Color(0xFFFFC46B))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("AI 改图 · 新场景", fontSize = 18.sp, color = Color(0xFFFFC46B))
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "AI 改图",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(180.dp),
+                            modifier = Modifier.size(160.dp),
                         )
                     }
                 }
@@ -576,7 +576,7 @@ private fun CutEditor(
 
         Box(
             modifier = Modifier
-                .size(380.dp)
+                .size(340.dp)
                 .background(Color(0xFF1A1A1E)),
         ) {
             if (bitmap != null) {
