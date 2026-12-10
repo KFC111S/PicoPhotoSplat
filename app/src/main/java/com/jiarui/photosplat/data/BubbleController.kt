@@ -5,11 +5,13 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.ui.platform.containers.SpatialNavigator
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** 气泡 UI 需要的全部状态，只读暴露给 Compose。 */
@@ -34,8 +36,42 @@ object BubbleController {
     var pendingImagePath: String? = null
         private set
 
+    /**
+     * 浏览器窗口的坐标空间锚点（位于窗口右边缘中点），由 BrowserPage 注册。
+     * 气泡据此贴在窗口右侧；窗口关闭时必须清空，否则会指向已销毁的实体。
+     */
+    var browserWindowRoot: Entity? = null
+        private set
+
+    fun setBrowserWindowRoot(root: Entity) {
+        browserWindowRoot = root
+    }
+
+    fun clearBrowserWindowRoot() {
+        browserWindowRoot = null
+    }
+
+    /**
+     * 「炸开」动画的起始时间（毫秒）。非空表示正在播放爆炸动画：
+     * 这期间气泡实体必须保持 enabled，动画播完由 [endBurst] 收尾。
+     */
+    var burstStartMs: Long? by mutableStateOf(null)
+        private set
+
     fun show(bitmap: Bitmap) {
         state = BubbleUiState(visible = true, bitmap = bitmap)
+        burstStartMs = null
+    }
+
+    fun startBurst() {
+        if (burstStartMs == null) burstStartMs = System.currentTimeMillis()
+    }
+
+    /** 炸开动画结束：清掉 burst 标记并真正隐藏气泡（原来的 state = BubbleUiState()）。 */
+    fun endBurst() {
+        if (burstStartMs == null) return
+        burstStartMs = null
+        state = BubbleUiState()
     }
 
     fun dismiss() {
@@ -49,9 +85,12 @@ object BubbleController {
      * 只做本地准备，网络重建交给 UploadPage 里的既有流程。
      */
     fun onGenerateClicked(scope: CoroutineScope, context: Context, navigator: SpatialNavigator) {
-        if (state.generating) return
+        // 炸开动画期间忽略重复点击
+        if (state.generating || burstStartMs != null) return
         val bitmap = state.bitmap ?: return
         state = state.copy(generating = true, phase = "准备图片…")
+        // 点击瞬间起播动画：实体保持 enabled，由 Main.kt 的渲染循环按进度缩放/淡出
+        startBurst()
 
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
@@ -73,7 +112,9 @@ object BubbleController {
 
             android.util.Log.i("PhotoSplat", "bubble image saved: ${saved.absolutePath}")
             pendingImagePath = saved.absolutePath
-            state = BubbleUiState()
+            // 图片保存已经完成；让炸开动画先播完再弹上传窗口，避免窗口抢戏
+            delay(220)
+            endBurst()
 
             // 之前进模型时被我们藏起来的窗口（画廊/浏览器等）在这里恢复，
             // 否则用户离开模型后可能一个窗口都不剩

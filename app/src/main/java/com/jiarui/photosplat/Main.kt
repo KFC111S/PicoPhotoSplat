@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,6 +28,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -37,7 +40,10 @@ import com.jiarui.photosplat.content.GalleryPage
 import com.jiarui.photosplat.content.ModelStagePage
 import com.jiarui.photosplat.content.UploadPage
 import com.jiarui.photosplat.data.BubbleController
+import com.jiarui.photosplat.data.SfxPlayer
 import com.jiarui.photosplat.data.SplatCatalog
+import com.jiarui.photosplat.stage.HeadPose
+import com.jiarui.photosplat.stage.awaitHeadPose
 import com.jiarui.photosplat.stage.buildBubbleMesh
 import com.jiarui.photosplat.stage.buildFlatDisc
 import com.jiarui.photosplat.platform.BrowserContainerActivity
@@ -54,7 +60,9 @@ import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
@@ -79,22 +87,49 @@ private const val USE_3D_GLASS = true
 /** 图片贴在压扁的球面（透镜）上，边缘会有拉伸/弯曲；false 退回平面贴图。 */
 private const val USE_LENS_IMAGE = true
 
-/** 球壳基础半径（米）。 */
-private const val SHELL_RADIUS = 0.16f
+/**
+ * 整体放大倍数。球壳/圆盘/薄雾的半径、胶囊栏偏移、贴边距离都按它换算。
+ *
+ * 没有用 TransformComponent 的 setScale：球壳和圆盘网格每 2 帧用半径常量重建
+ * （replaceWithMeshModel），缩放常量就是最稳的等价做法，也不会被动画循环重置。
+ */
+private const val BUBBLE_SCALE = 2f
+
+/** 球壳基础半径（米，已按 BUBBLE_SCALE 放大）。 */
+private const val SHELL_RADIUS = 0.16f * BUBBLE_SCALE
 
 /**
- * 内芯圆盘半径（米）。球壳半径 0.16，取 0.15 —— 比球略小一圈，
+ * 内芯圆盘半径（米，已按 BUBBLE_SCALE 放大）。取球壳的 0.15/0.16 —— 比球略小一圈，
  * 图片铺满整个气泡的正面，只留一圈很薄的玻璃边（和参考图一致）。
  */
-private const val IMAGE_DISC_RADIUS = 0.15f
+private const val IMAGE_DISC_RADIUS = 0.15f * BUBBLE_SCALE
 
-/** 球内薄雾球半径：略小于外壳（0.16），刚好贴在内壁内侧。 */
-private const val HAZE_RADIUS = 0.155f
+/** 球内薄雾球半径：略小于外壳，刚好贴在内壁内侧。 */
+private const val HAZE_RADIUS = 0.155f * BUBBLE_SCALE
+
+/** 气泡相对眼睛的正前方距离（米）与右移量（米）：落在视线右前方，不挡住窗口中心。 */
+private const val BUBBLE_DISTANCE = 0.85f
+private const val BUBBLE_RIGHT = 0.32f * BUBBLE_SCALE
+
+/** 气泡中心到浏览器窗口右边缘的水平距离（米）：0.32 球半径 + 0.48 间隙。 */
+private const val BUBBLE_WINDOW_GAP = 0.5f
+
+/** 气泡相对窗口面前移的距离（米），避免与窗口面共面导致闪面。 */
+private const val BUBBLE_WINDOW_NUDGE = 0.02f
+
+/** 胶囊栏额外绕自身 Y 的翻转补偿：面板反面朝用户时改 180f（文字会镜像时用）。 */
+private const val BAR_FACE_EXTRA_YAW = 0f
+
+/** 胶囊栏相对气泡中心的偏移（米）：下移一点、略微靠近用户。 */
+private const val BAR_DROP = 0.23f * BUBBLE_SCALE
+private const val BAR_FORWARD = 0.04f * BUBBLE_SCALE
 
 /** 截图贴到球面前要做旋转/镜像：球面 UV 和平面图坐标系不一致，先在这里摆正。 */
 // 内芯现在是自己生成的圆盘网格（UV 是常规 u→右、v→上），不需要再旋转
 private const val TEXTURE_ROTATE_DEG = 0f
 private const val TEXTURE_MIRROR_X = false
+// 圆盘网格的 v = 0.5 + y/(2r)，v 随 +y 增大；实测不翻转（false）时画面才是正向。
+// 之前置 true 会造成上下颠倒（LookAt 之后已由世界 Y 锁住上方向）。
 private const val TEXTURE_FLIP_Y = false
 
 /**
@@ -187,23 +222,112 @@ fun mainApp(scope: SpatialAppScope) =
  * 面板内容是浏览器 OK 手势截到的画面 + 「生成」按钮；
  * 位置跟着头显走（视线右前方），显示与否由 [BrowserBubbleState] 决定。
  */
+/**
+ * 图片面片的世界朝向（LookAt）：法线 +Z 指向 eye，上方向对齐世界 Y。
+ * 用四元数直接从正交基构造，避免欧拉角在父级 yaw/pitch 复合后产生面内倾斜。
+ */
+private fun lookAtQuat(center: Vector3, eye: Vector3): Quat? {
+    var zx = eye.x - center.x
+    var zy = eye.y - center.y
+    var zz = eye.z - center.z
+    val zLen = kotlin.math.sqrt(zx * zx + zy * zy + zz * zz)
+    if (zLen < 0.001f) return null
+    zx /= zLen; zy /= zLen; zz /= zLen
+
+    // x = normalize(up × z)，up = (0,1,0) → (zz, 0, -zx)
+    var xx = zz
+    var xy = 0f
+    var xz = -zx
+    val xLen = kotlin.math.sqrt(xx * xx + xz * xz)
+    if (xLen < 0.001f) {
+        // 眼睛正在气泡正上方/正下方：任取一个水平右向量兜底
+        xx = 1f; xz = 0f
+    } else {
+        xx /= xLen; xz /= xLen
+    }
+    // y = z × x（保证正交且右手）
+    val yx = zy * xz - zz * xy
+    val yy = zz * xx - zx * xz
+    val yz = zx * xy - zy * xx
+
+    // 基矩阵转四元数（列向量分别是 x/y/z 轴）
+    val m00 = xx; val m01 = yx; val m02 = zx
+    val m10 = xy; val m11 = yy; val m12 = zy
+    val m20 = xz; val m21 = yz; val m22 = zz
+    val tr = m00 + m11 + m22
+    return if (tr > 0f) {
+        val s = kotlin.math.sqrt(tr + 1f) * 2f
+        Quat((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25f * s)
+    } else if (m00 > m11 && m00 > m22) {
+        val s = kotlin.math.sqrt(1f + m00 - m11 - m22) * 2f
+        Quat(0.25f * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s)
+    } else if (m11 > m22) {
+        val s = kotlin.math.sqrt(1f + m11 - m00 - m22) * 2f
+        Quat((m01 + m10) / s, 0.25f * s, (m12 + m21) / s, (m02 - m20) / s)
+    } else {
+        val s = kotlin.math.sqrt(1f + m22 - m00 - m11) * 2f
+        Quat((m02 + m20) / s, (m12 + m21) / s, 0.25f * s, (m10 - m01) / s)
+    }.normalize()
+}
+
 @Composable
 private fun AmbientBubbleStage() {
     val context = LocalContext.current
     val navigator = LocalSpatialNavigator.current
     val scope = rememberCoroutineScope()
     val density = androidx.compose.ui.platform.LocalDensity.current
-    // 面板固定 300x300dp（正圆），换算成像素传给 AttachmentPanel
-    val bubbleSizePx = with(density) { 300.dp.roundToPx() }
-    // 3D 模式下隐形点击热区比球大一圈，方便点到
-    val hitSizePx = with(density) { 360.dp.roundToPx() }
-    val barWidthPx = with(density) { 300.dp.roundToPx() }
-    val barHeightPx = with(density) { 64.dp.roundToPx() }
+    // 头显追踪：气泡要贴到「当前」视线右前方，而不是打开 Stage 那一刻的头位
+    val hmd = remember { HMDTrackingProvider() }
+    // 气泡的基准位置/朝向（动画循环只在这上面叠加漂浮偏移）
+    var basePos by remember { mutableStateOf(Vector3(0.95f, 1.15f, -1.2f)) }
+    var baseYaw by remember { mutableFloatStateOf(-38f) }
+    // Stage 空间的根实体：把浏览器窗口锚点换算到 Stage 坐标时作为起点
+    var stageRoot by remember { mutableStateOf<Entity?>(null) }
+
+    /**
+     * 胶囊栏位置：在气泡的局部坐标系里取「正下方 + 稍微靠用户」，
+     * 再按气泡当前朝向旋转回世界坐标。球怎么转，栏都跟着转到球的正下方。
+     */
+    fun barBaseFor(base: Vector3, q: Quat): Vector3 {
+        val local = q.rotateVector(Vector3(0f, -BAR_DROP, BAR_FORWARD))
+        return Vector3(base.x + local.x, base.y + local.y, base.z + local.z)
+    }
+
+    // 音效只初始化一次（assets/audio_config.json → res/raw），退出 Stage 时释放 SoundPool
+    LaunchedEffect(Unit) { SfxPlayer.init(context) }
+    DisposableEffect(Unit) {
+        hmd.start()
+        onDispose {
+            hmd.stop()
+            SfxPlayer.release()
+        }
+    }
+
+    /** 气泡点击：先播音效再走原有生成流程（炸开动画期间忽略重复点击）。 */
+    fun onBubbleClick() {
+        if (BubbleController.state.generating || BubbleController.burstStartMs != null) return
+        SfxPlayer.play("bubble_pop")
+        BubbleController.onGenerateClicked(scope, context, navigator)
+    }
+
+    // 面板固定 300x300dp（正圆），随 BUBBLE_SCALE 一起放大后换算成像素传给 AttachmentPanel
+    val bubbleSizePx = with(density) { (300.dp * BUBBLE_SCALE).roundToPx() }
+    // 3D 模式下隐形点击热区比球大一圈，方便点到（同样按倍数放大，否则球边上一半点不到）
+    val hitSizePx = with(density) { (360.dp * BUBBLE_SCALE).roundToPx() }
+    val barWidthPx = with(density) { (300.dp * BUBBLE_SCALE).roundToPx() }
+    val barHeightPx = with(density) { (64.dp * BUBBLE_SCALE).roundToPx() }
 
     var panelEntity by remember { mutableStateOf<Entity?>(null) }
     var barEntity by remember { mutableStateOf<Entity?>(null) }
     // 3D 玻璃球的根实体（球壳 + 贴图平面都挂在它下面）
     var glassRoot by remember { mutableStateOf<Entity?>(null) }
+    // 图片面片实体：只给它自己设绕 X 的局部俯仰，别动球壳/薄雾/胶囊栏
+    var imageEntity by remember { mutableStateOf<Entity?>(null) }
+    // 三个透明材质的引用：炸开时按进度做淡出（不持有就无法改 opacity）
+    var glassShellMaterial by remember { mutableStateOf<PhysicallyBasedMaterial?>(null) }
+    var glassHazeMaterial by remember { mutableStateOf<PhysicallyBasedMaterial?>(null) }
+    // 炸开进度 0..1，供 2D 面板（胶囊栏/热区）的 graphicsLayer 使用
+    var burstP by remember { mutableFloatStateOf(0f) }
     // 贴图平面的材质，截图更新时换纹理
     var glassPlaneMaterial by remember { mutableStateOf<UnlitMaterial?>(null) }
     // 球壳网格：每帧 replaceWithMeshModel 做顶点级蠕动
@@ -224,7 +348,7 @@ private fun AmbientBubbleStage() {
             ) {
                 // 尺寸锁死在最外层 300dp 的 Box 上；所有特效（含 border）都在内层 fillMaxSize，
                 // 这样边框/渐变/描边都不可能把面板撑大，实体位置也就不会漂。
-                Box(modifier = Modifier.size(300.dp)) {
+                Box(modifier = Modifier.size(300.dp * BUBBLE_SCALE)) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -242,7 +366,7 @@ private fun AmbientBubbleStage() {
                                 shape = CircleShape,
                             )
                             .clickable {
-                                BubbleController.onGenerateClicked(scope, context, navigator)
+                                onBubbleClick()
                             },
                     ) {
                     bubble.bitmap?.let { bitmap ->
@@ -292,10 +416,17 @@ private fun AmbientBubbleStage() {
                     // 纯透明点击热区：不画任何弧线/描边，视觉全部交给 3D 球体
                     Box(
                         modifier = Modifier
-                            .size(300.dp)
+                            .size(300.dp * BUBBLE_SCALE)
+                            // 炸开：热区跟着放大并淡出（看不见，但保证动画期间点击区域同步）
+                            .graphicsLayer {
+                                val s = 1f + 2.2f * burstP
+                                scaleX = s
+                                scaleY = s
+                                alpha = 1f - burstP
+                            }
                             .clip(CircleShape)
                             .clickable {
-                                BubbleController.onGenerateClicked(scope, context, navigator)
+                                onBubbleClick()
                             },
                     )
                 }
@@ -305,32 +436,42 @@ private fun AmbientBubbleStage() {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(300.dp, 64.dp)
-                            .clip(RoundedCornerShape(32.dp))
+                            .size(300.dp * BUBBLE_SCALE, 64.dp * BUBBLE_SCALE)
+                            // 炸开：胶囊栏跟着放大并淡出
+                            .graphicsLayer {
+                                val s = 1f + 2.2f * burstP
+                                scaleX = s
+                                scaleY = s
+                                alpha = 1f - burstP
+                            }
+                            .clip(RoundedCornerShape(32.dp * BUBBLE_SCALE))
                             .background(Color.Black.copy(alpha = 0.55f))
                             .clickable {
-                                BubbleController.onGenerateClicked(scope, context, navigator)
+                                onBubbleClick()
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("点击生成", fontSize = 20.sp, color = Color.White)
+                        Text("点击生成", fontSize = (20f * BUBBLE_SCALE).sp, color = Color.White)
                     }
                 }
             }
         },
         initial = { content, attachments ->
+            // Stage 空间的根实体：浏览器窗口锚点 → Stage 坐标的换算起点
+            val spaceRoot = Entity()
+            content.addEntity(spaceRoot)
+            stageRoot = spaceRoot
+
             val entity = attachments.entity(AMBIENT_BUBBLE_PANEL_ID)
             panelEntity = entity
             entity?.let { content.addEntity(it) }
             // 使用者右前方。Stage 原点在地面，y 必须给视线高度（约 1.3m），
             // 之前给 y=0 实际摆在了右脚前方的地板上，所以看不见。
             entity?.components[TransformComponent::class.java]?.apply {
-                // 浏览器窗口宽 1.3m：右边缘约 x=0.65，气泡中心再外推半个面板，落在窗口右侧外面；
-                // 深度约 1.2m，跟窗口同一面，不要太近怼脸。
-                setPosition(Vector3(0.95f, 1.15f, -1.2f))
-                // 面板默认朝 +Z，142° 时看到的是背面（内容左右镜像），
-                // 再转 180°（142 - 180 = -38°）让正面朝用户。
-                setQuaternion(EulerAngles(0f, -38f, 0f).toQuat())
+                // 位置/朝向由 basePos、baseYaw 决定（截图后按当前头位重新计算），
+                // 这里只是给一个初始值，动画循环每帧会覆写成最新的基准 + 漂浮偏移。
+                setPosition(basePos)
+                setQuaternion(EulerAngles(0f, baseYaw, 0f).toQuat())
             }
             entity?.enabled = false
             android.util.Log.i("PhotoSplat", "ambient bubble panel entity=$entity")
@@ -341,16 +482,17 @@ private fun AmbientBubbleStage() {
                 barEntity = bar
                 bar?.let { content.addEntity(it) }
                 bar?.components[TransformComponent::class.java]?.apply {
-                    setPosition(Vector3(0.95f, 0.92f, -1.16f))
-                    setQuaternion(EulerAngles(0f, -38f, 0f).toQuat())
+                    val q = EulerAngles(0f, baseYaw, 0f).toQuat()
+                    setPosition(barBaseFor(basePos, q))
+                    setQuaternion(q)
                 }
                 bar?.enabled = false
 
                 // 玻璃壳 + 平面贴图：外壳给真实高光/环境反射，平面保证图片不变形
                 val root = Entity()
                 root.components[TransformComponent::class.java]?.apply {
-                    setPosition(Vector3(0.95f, 1.15f, -1.2f))
-                    setQuaternion(EulerAngles(0f, -38f, 0f).toQuat())
+                    setPosition(basePos)
+                    setQuaternion(EulerAngles(0f, baseYaw, 0f).toQuat())
                 }
 
                 val drawOrderGroup = DrawOrderGroup.create()
@@ -362,6 +504,7 @@ private fun AmbientBubbleStage() {
                     setDepthWrite(false)
                 }
                 // 球壳用可重建顶点的网格：每帧按噪声位移顶点，做真正的表面蠕动
+                glassShellMaterial = glassMaterial
                 val shellMesh = MeshResource.createWithMeshModel(
                     buildBubbleMesh(SHELL_RADIUS, 0f),
                     null,
@@ -394,6 +537,10 @@ private fun AmbientBubbleStage() {
                 )
                 bubbleImageMesh = imageMesh
                 val plane = Entity()
+                // 面片朝向由动画循环用 lookAt 四元数每帧写入（不依赖欧拉角）
+                plane.components[TransformComponent::class.java] = TransformComponent().apply {
+                    setQuaternion(Quat.identity())
+                }
                 plane.components[ModelComponent::class.java] =
                     ModelComponent(imageMesh, planeMaterial)
                 // 同一个 draw order group：order 小的后画、显示在前面。
@@ -402,6 +549,7 @@ private fun AmbientBubbleStage() {
                     DrawOrderGroupComponent(drawOrderGroup, 4)
                 shell.components[DrawOrderGroupComponent::class.java] =
                     DrawOrderGroupComponent(drawOrderGroup, 1)
+                imageEntity = plane
                 root.addChild(plane)
 
                 // 球内薄雾：贴着外壳内壁的半透明白球，盖在图片前面，
@@ -418,6 +566,7 @@ private fun AmbientBubbleStage() {
                     ModelComponent(MeshResource.createSphere(HAZE_RADIUS), hazeMaterial)
                 haze.components[DrawOrderGroupComponent::class.java] =
                     DrawOrderGroupComponent(drawOrderGroup, 3)
+                glassHazeMaterial = hazeMaterial
                 root.addChild(haze)
 
                 root.enabled = false
@@ -435,33 +584,123 @@ private fun AmbientBubbleStage() {
         glassPlaneMaterial?.setBaseColorTexture(TextureResource.create(masked))
     }
 
+    /**
+     * 优先把气泡贴到浏览器窗口右边缘（方案 B）：
+     * edge 是窗口右边缘中点（BrowserPage 的 CenterEnd 锚点），right 是窗口右向量。
+     * 返回 false 表示没有锚点或换算失败，调用方回退到「视线右前方」。
+     */
+    suspend fun anchorToBrowser(): Boolean {
+        val spaceRoot = stageRoot ?: return false
+        val winRoot = BubbleController.browserWindowRoot ?: return false
+        val winQ = spaceRoot.convertRotationFrom(Quat.identity(), winRoot)
+        val edge = spaceRoot.convertPositionFrom(Vector3.ZERO, winRoot)
+        val right = winQ.rotateVector(Vector3(1f, 0f, 0f))
+        val base = Vector3(
+            edge.x + right.x * BUBBLE_WINDOW_GAP,
+            edge.y,
+            edge.z + right.z * BUBBLE_WINDOW_GAP,
+        )
+        val eye = runCatching { hmd.latestData.hmdPose }.getOrNull()
+            ?.takeIf { it.position != Vector3.ZERO }?.position
+        // 正面法线是 +Z：绕 Y 用 atan2(dx,dz) 对准用户的水平方向
+        val yaw = if (eye != null) {
+            kotlin.math.atan2(eye.x - base.x, eye.z - base.z)
+        } else {
+            winQ.toEulerAngles().yaw
+        }
+        // 沿气泡正前方（指向用户）前移一点，避免与窗口共面导致闪面
+        val forward = EulerAngles(0f, yaw, 0f).toQuat().rotateVector(Vector3(0f, 0f, -1f))
+        basePos = Vector3(
+            base.x + forward.x * BUBBLE_WINDOW_NUDGE,
+            base.y,
+            base.z + forward.z * BUBBLE_WINDOW_NUDGE,
+        )
+        baseYaw = yaw
+        return true
+    }
+
+    /** 保底定位：当前视线右前方（没有浏览器锚点时用）。 */
+    suspend fun anchorToHead() {
+        val pose = awaitHeadPose {
+            runCatching { hmd.latestData.hmdPose }.getOrNull()?.let { p ->
+                if (p.position == Vector3.ZERO) null else HeadPose(p.position, p.rotation)
+            }
+        } ?: return
+        val headYaw = pose.rotation.toEulerAngles().yaw
+        val headQ = EulerAngles(0f, headYaw, 0f).toQuat()
+        val forward = headQ.rotateVector(Vector3(0f, 0f, -1f))
+        val right = headQ.rotateVector(Vector3(1f, 0f, 0f))
+        val eye = pose.position
+        val pos = Vector3(
+            eye.x + forward.x * BUBBLE_DISTANCE + right.x * BUBBLE_RIGHT,
+            eye.y,
+            eye.z + forward.z * BUBBLE_DISTANCE + right.z * BUBBLE_RIGHT,
+        )
+        basePos = pos
+        // 与 anchorToBrowser 同一约定：正面法线 +Z 指向用户
+        baseYaw = kotlin.math.atan2(eye.x - pos.x, eye.z - pos.z)
+    }
+
+    // 截图后每 250ms 重算一次：拖动/缩放浏览器窗口时气泡跟着走。
+    LaunchedEffect(bubble.visible) {
+        if (!BubbleController.state.visible) return@LaunchedEffect
+        var mode = ""
+        var tick = 0
+        while (BubbleController.state.visible) {
+            val anchored = runCatching { anchorToBrowser() }.getOrElse { e ->
+                android.util.Log.w("BubbleAnim", "browser anchor failed: ${e.message}")
+                false
+            }
+            if (!anchored) anchorToHead()
+            val next = if (anchored) "browser" else "fallback-head"
+            if (next != mode) {
+                mode = next
+                android.util.Log.i("BubbleAnim", "anchor=$mode pos=%s yaw=%.1f".format(basePos, baseYaw))
+            } else if (anchored && tick % 4 == 0) {
+                android.util.Log.i("BubbleAnim", "anchor=browser pos=%s".format(basePos))
+            }
+            tick++
+            delay(250)
+        }
+    }
+
     // 显隐 + 失重漂浮：玻璃球、热区、胶囊栏同步做轻微正弦起伏
     LaunchedEffect(Unit) {
-        // 基准位置 / 朝向（球，以及下方的胶囊栏）
-        val glassBase = Vector3(0.95f, 1.15f, -1.2f)
-        val barBase = Vector3(0.95f, 0.92f, -1.16f)
-        val baseYaw = -38f
         var frame = 0
         // 必须用「相对时间」：currentTimeMillis 已经是 1.7e9 秒的量级，
         // 转 Float 后精度只剩几十秒，每帧的增量会被浮点直接吃掉（动效看起来是静止的）
         val startMs = System.currentTimeMillis()
         android.util.Log.i("BubbleAnim", "anim loop started")
         while (true) {
-            val visible = BubbleController.state.visible
+            // 炸开动画期间实体必须保持 enabled，动画播完（endBurst）才真正隐藏
+            val burstStart = BubbleController.burstStartMs
+            val visible = BubbleController.state.visible || burstStart != null
             panelEntity?.enabled = visible
             barEntity?.enabled = visible
             glassRoot?.enabled = visible
 
             if (visible) {
                 val time = (System.currentTimeMillis() - startMs) / 1000f
+                // 炸开进度：0.22 秒内从 0 → 1（没在炸时恒为 0，尺寸/透明度保持基准）
+                val burstPNow = if (burstStart != null) {
+                    ((System.currentTimeMillis() - burstStart) / 220f).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val burstScale = 1f + 2.2f * burstPNow   // 1 → 3.2 倍
+                val fade = 1f - burstPNow                 // 1 → 0
+                if (burstP != burstPNow) burstP = burstPNow
                 // 上下 2cm、左右 8mm、相位错开，形成很慢的 8 字漂浮
                 // 位移只留很小的一点（原来上下 5cm 像电梯，不是泡泡的感觉）
                 val dy = kotlin.math.sin(time * 1.1f) * 0.012f
                 val dx = kotlin.math.sin(time * 0.83f) * 0.006f
-                // 主要是"晃"而不是"走"：yaw ±2.5°，侧倾 ±4°
+                // 只保留绕 Y 的轻微摆动；不做 roll 侧倾
                 val yaw = baseYaw + kotlin.math.sin(time * 1.4f) * 2.5f
-                val roll = kotlin.math.sin(time * 1.7f + 2.2f) * 4f
-                val quat = EulerAngles(roll, yaw, 0f).toQuat()
+                val quat = EulerAngles(0f, yaw, 0f).toQuat()
+                // 基准由截图时的头位决定（basePos/baseYaw），这里每帧只读不写，只叠漂浮偏移
+                val glassBase = basePos
+                // 胶囊栏在气泡局部坐标系里取正下方，跟着球一起转
+                val barBase = barBaseFor(basePos, quat)
 
                 // 形状一直在变：三轴各自叠两个不同频率的正弦（不等比缩放），
                 // 像肥皂泡被气流推着慢慢鼓动；叠加后不会周期性「回正」得太明显
@@ -469,7 +708,7 @@ private fun AmbientBubbleStage() {
                 // 内芯圆盘错开帧、且降到每 8 帧重建一次 —— 两个网格同帧重建会把渲染打乱。
                 if (frame % 2 == 0) {
                     runCatching {
-                        bubbleShellMesh?.replaceWithMeshModel(buildBubbleMesh(SHELL_RADIUS, time), null)
+                        bubbleShellMesh?.replaceWithMeshModel(buildBubbleMesh(SHELL_RADIUS * burstScale, time), null)
                     }.onFailure {
                         android.util.Log.e("PhotoSplat", "bubble shell mesh update failed", it)
                     }
@@ -479,13 +718,24 @@ private fun AmbientBubbleStage() {
                 if (frame % 2 == 1) {
                     runCatching {
                         bubbleImageMesh?.replaceWithMeshModel(
-                            buildFlatDisc(IMAGE_DISC_RADIUS, time = time),
+                            buildFlatDisc(IMAGE_DISC_RADIUS * burstScale, time = time),
                             null,
                         )
                     }.onFailure {
                         android.util.Log.e("PhotoSplat", "bubble image mesh update failed", it)
                     }
                 }
+
+                // 炸开时三个材质一起淡出（不炸时 fade=1，等于写回基准值）
+                runCatching {
+                    glassShellMaterial?.setOpacity(0.22f * fade)
+                    glassPlaneMaterial?.setOpacity(0.75f * fade)
+                    glassHazeMaterial?.setOpacity(0.15f * fade)
+                }.onFailure {
+                    android.util.Log.e("PhotoSplat", "bubble fade failed", it)
+                }
+                // 进度到 1 就收尾：endBurst 会把 visible 置 false，下一帧整组隐藏
+                if (burstStart != null && burstPNow >= 1f) BubbleController.endBurst()
 
                 // 加异常保护：循环里一旦抛异常，协程会被静默取消，球就「死」住了
                 runCatching {
@@ -496,6 +746,20 @@ private fun AmbientBubbleStage() {
                 }.onFailure {
                     android.util.Log.e("PhotoSplat", "bubble anim failed", it)
                 }
+                // 只给图片面片绕自身 X 的俯仰：让画面正对眼睛（其余实体保持原样）
+                // 图片面片：LookAt 四元数（法线指向眼睛、上方向取世界 Y），
+                // 再抵消父级（玻璃球根实体）的 yaw 得到局部朝向。不走欧拉角，避免面内歪斜。
+                val eyeNow = runCatching { hmd.latestData.hmdPose.position }.getOrNull()
+                val want = if (eyeNow != null && eyeNow != Vector3.ZERO) {
+                    lookAtQuat(glassBase, eyeNow)
+                } else {
+                    null
+                }
+                if (want != null) {
+                    imageEntity?.components[TransformComponent::class.java]?.apply {
+                        setQuaternion(quat.conjugate().normalize() * want)
+                    }
+                }
                 runCatching {
                     panelEntity?.components[TransformComponent::class.java]?.apply {
                         setPosition(Vector3(glassBase.x + dx, glassBase.y + dy, glassBase.z))
@@ -505,8 +769,19 @@ private fun AmbientBubbleStage() {
                     android.util.Log.e("PhotoSplat", "bubble panel anim failed", it)
                 }
                 barEntity?.components[TransformComponent::class.java]?.apply {
-                    setPosition(Vector3(barBase.x + dx, barBase.y + dy, barBase.z))
-                    setQuaternion(quat)
+                    val barPos = Vector3(barBase.x + dx, barBase.y + dy, barBase.z)
+                    setPosition(barPos)
+                    // 胶囊栏也做 LookAt：面板正面对着眼睛，否则从上方俯视时像贴在斜面上
+                    val barLook = if (eyeNow != null && eyeNow != Vector3.ZERO) {
+                        lookAtQuat(barPos, eyeNow)
+                    } else {
+                        null
+                    }
+                    val barQ = barLook ?: quat
+                    setQuaternion(
+                        if (BAR_FACE_EXTRA_YAW == 0f) barQ
+                        else barQ * EulerAngles(0f, BAR_FACE_EXTRA_YAW, 0f).toQuat(),
+                    )
                 }
                 // 每 10 帧（约 0.16 秒）打一次采样，确认每一帧都在改 Transform
                 frame++

@@ -47,8 +47,10 @@ import com.jiarui.photosplat.data.SpaceMode
 import com.jiarui.photosplat.platform.exitToSharedSpace
 import com.jiarui.photosplat.platform.captureWindow
 import com.jiarui.photosplat.platform.saveCapture
+import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -129,6 +131,11 @@ fun BrowserPage(bundle: android.os.Bundle? = null) {
                 }
             }
         }
+    }
+
+    // 窗口关闭时清掉坐标锚点，避免气泡 Stage 拿到已销毁的实体
+    DisposableEffect(Unit) {
+        onDispose { BubbleController.clearBrowserWindowRoot() }
     }
 
     fun fallbackCapture(activity: android.app.Activity, view: WebView?, onDone: (Bitmap) -> Unit) {
@@ -415,6 +422,17 @@ fun BrowserPage(bundle: android.os.Bundle? = null) {
         if (flash > 0.01f) {
             Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = flash)))
         }
+
+        // 1dp 的 SpatialView 只为拿到窗口的坐标空间。锚点贴在右边缘中点：
+        // 气泡据此贴在窗口右侧，不必假设窗口宽度（用户拉宽/缩窄都不影响）。
+        SpatialView(
+            modifier = Modifier.size(1.dp).align(Alignment.CenterEnd),
+            initial = { content, _ ->
+                val root = Entity()
+                content.addEntity(root)
+                BubbleController.setBrowserWindowRoot(root)
+            },
+        )
     }
 }
 
