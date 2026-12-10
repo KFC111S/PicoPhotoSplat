@@ -78,17 +78,22 @@ internal fun StagePanel(
             fontSize = 22.sp,
             color = Color(0xB3FFFFFF),
         )
+        Text(status, fontSize = 20.sp, color = Color(0xCCFFFFFF))
 
         if (revealed) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onZoomOut) { Text("缩小", fontSize = 20.sp) }
-                Button(onClick = onZoomIn) { Text("放大", fontSize = 20.sp) }
-                Button(onClick = onReset) { Text("复位", fontSize = 20.sp) }
-                if (canCut) {
-                    Button(onClick = onCut) { Text("切割", fontSize = 20.sp) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = onZoomOut) { Text("缩小", fontSize = 20.sp) }
+                    Button(onClick = onZoomIn) { Text("放大", fontSize = 20.sp) }
+                    Button(onClick = onReset) { Text("复位", fontSize = 20.sp) }
                 }
-                Button(onClick = onRecenter) { Text("重新定位", fontSize = 20.sp) }
-                Button(onClick = onExit) { Text("退出", fontSize = 20.sp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (canCut) {
+                        Button(onClick = onCut) { Text("切割", fontSize = 20.sp) }
+                    }
+                    Button(onClick = onRecenter) { Text("重新定位", fontSize = 20.sp) }
+                    Button(onClick = onExit) { Text("退出", fontSize = 20.sp) }
+                }
             }
             Text(
                 "模型可拖动/双手缩放，不可旋转 · 拖动手柄移动面板",
@@ -106,10 +111,6 @@ internal fun StagePanel(
                 Button(onClick = onShowDirectly) { Text("直接显示", fontSize = 20.sp) }
                 Button(onClick = onExit) { Text("退出", fontSize = 20.sp) }
             }
-        }
-
-        if (status.isNotEmpty()) {
-            Text(status, fontSize = 20.sp, color = Color(0xCCFFFFFF))
         }
     }
 }
