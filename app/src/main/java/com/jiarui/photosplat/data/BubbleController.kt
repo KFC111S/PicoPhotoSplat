@@ -98,7 +98,8 @@ object BubbleController {
                     val dir = File(context.filesDir, "uploads").apply { mkdirs() }
                     val file = File(dir, "bubble_${System.currentTimeMillis()}.jpg")
                     file.outputStream().use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        // 中间落盘也用最高质量，避免上传前再压一次
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 100, out)
                     }
                     file
                 }.getOrNull()

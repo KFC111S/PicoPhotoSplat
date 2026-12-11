@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 眼动追踪：运行时权限，需在头显设置里授权（未授权会自动降级到 HMD 视线） -->
+    <uses-permission android:name="com.picovr.permission.EYE_TRACKING" />
 
         <application
         android:name=".platform.SpatialApplication"
@@ -114,6 +116,9 @@
             <meta-data android:name="pico.spatial.windowcontainer.resizetype" android:value="2" />
             <meta-data android:name="pico.spatial.windowcontainer.materialbackground" android:value="1" />
         </activity>
+
+        <!-- 声明使用眼动追踪能力 -->
+        <meta-data android:name="picovr.software.eye_tracking" android:value="1" />
 
         <meta-data android:name="icon.3d.list" android:resource="@array/icon_3d_list" />
         <meta-data android:name="icon.sdf.list" android:resource="@array/icon_sdf_list" />

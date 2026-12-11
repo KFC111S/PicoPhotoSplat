@@ -40,6 +40,7 @@ import com.jiarui.photosplat.content.GalleryPage
 import com.jiarui.photosplat.content.ModelStagePage
 import com.jiarui.photosplat.content.UploadPage
 import com.jiarui.photosplat.data.BubbleController
+import com.jiarui.photosplat.data.EyeGazeProvider
 import com.jiarui.photosplat.data.SfxPlayer
 import com.jiarui.photosplat.data.SplatCatalog
 import com.jiarui.photosplat.stage.HeadPose
@@ -119,6 +120,18 @@ private const val BUBBLE_WINDOW_NUDGE = 0.02f
 
 /** 胶囊栏额外绕自身 Y 的翻转补偿：面板反面朝用户时改 180f（文字会镜像时用）。 */
 private const val BAR_FACE_EXTRA_YAW = 0f
+
+/** 凝视命中半径（米）：球壳 0.32 + 6cm 容差。 */
+private const val GAZE_RADIUS = 0.38f
+
+/** 滞回系数：已激活状态用更大的半径退出判定，避免视线扫过边缘时反复起停。 */
+private const val GAZE_HYSTERESIS = 1.15f
+
+/** 连续注视多久才激活悬停（毫秒）。 */
+private const val GAZE_DELAY_MS = 150L
+
+/** 悬停音量淡入淡出时长（毫秒）。 */
+private const val GAZE_FADE_MS = 100f
 
 /** 胶囊栏相对气泡中心的偏移（米）：下移一点、略微靠近用户。 */
 private const val BAR_DROP = 0.23f * BUBBLE_SCALE
@@ -301,6 +314,27 @@ private fun AmbientBubbleStage() {
             hmd.stop()
             SfxPlayer.release()
         }
+    }
+
+    // 眼动数据通道：只负责启动/停止 + 低频打点验证，暂不参与气泡的注视判定
+    val eyeGaze = remember { EyeGazeProvider() }
+    LaunchedEffect(Unit) {
+        eyeGaze.start()
+        while (true) {
+            delay(2000)
+            val ray = eyeGaze.gazeOrNull()
+            android.util.Log.i(
+                "EyeTracking",
+                if (ray != null) {
+                    "src=eye origin=%.2f,%.2f,%.2f".format(ray.origin.x, ray.origin.y, ray.origin.z)
+                } else {
+                    "src=hmd (eye tracking unavailable)"
+                },
+            )
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { eyeGaze.stop() }
     }
 
     /** 气泡点击：先播音效再走原有生成流程（炸开动画期间忽略重复点击）。 */
@@ -671,6 +705,10 @@ private fun AmbientBubbleStage() {
         // 转 Float 后精度只剩几十秒，每帧的增量会被浮点直接吃掉（动效看起来是静止的）
         val startMs = System.currentTimeMillis()
         android.util.Log.i("BubbleAnim", "anim loop started")
+        // 凝视状态：只在这个协程内使用，不需要 Compose state（避免每帧重组）
+        var gazeSinceMs = 0L
+        var gazeActive = false
+        var hoverVolume = 0f
         while (true) {
             // 炸开动画期间实体必须保持 enabled，动画播完（endBurst）才真正隐藏
             val burstStart = BubbleController.burstStartMs
@@ -678,6 +716,20 @@ private fun AmbientBubbleStage() {
             panelEntity?.enabled = visible
             barEntity?.enabled = visible
             glassRoot?.enabled = visible
+
+            // 打断点：炸开或隐藏时立即静音 + 重置凝视，避免「球炸了还在响」
+            val hoverAllowed = BubbleController.state.visible && burstStart == null
+            if (!hoverAllowed) {
+                gazeSinceMs = 0L
+                if (gazeActive) {
+                    gazeActive = false
+                    android.util.Log.i("Gaze", "idle (burst/hidden)")
+                }
+                if (hoverVolume != 0f) {
+                    hoverVolume = 0f
+                    SfxPlayer.setLoopVolume(0f)
+                }
+            }
 
             if (visible) {
                 val time = (System.currentTimeMillis() - startMs) / 1000f
@@ -690,6 +742,67 @@ private fun AmbientBubbleStage() {
                 val burstScale = 1f + 2.2f * burstPNow   // 1 → 3.2 倍
                 val fade = 1f - burstPNow                 // 1 → 0
                 if (burstP != burstPNow) burstP = burstPNow
+
+                // 凝视判定：优先眼动射线，取不到则降级用 HMD 朝向
+                if (hoverAllowed) {
+                    val eyeRay = eyeGaze.gazeOrNull()
+                    val hmdSample = runCatching { hmd.latestData.hmdPose }.getOrNull()
+                    var ox = 0f; var oy = 0f; var oz = 0f
+                    var fx = 0f; var fy = 0f; var fz = 0f
+                    val hasRay = if (eyeRay != null) {
+                        ox = eyeRay.origin.x; oy = eyeRay.origin.y; oz = eyeRay.origin.z
+                        fx = eyeRay.forward.x; fy = eyeRay.forward.y; fz = eyeRay.forward.z
+                        true
+                    } else if (hmdSample != null && hmdSample.position != Vector3.ZERO) {
+                        val fwd = hmdSample.rotation.rotateVector(Vector3(0f, 0f, -1f))
+                        ox = hmdSample.position.x; oy = hmdSample.position.y; oz = hmdSample.position.z
+                        fx = fwd.x; fy = fwd.y; fz = fwd.z
+                        true
+                    } else {
+                        false
+                    }
+
+                    var hit = false
+                    if (hasRay) {
+                        // 球-射线：t 为球心在射线上的投影距离，d² 为垂距平方
+                        // 用基准位置（漂浮摆动只有 1cm，不影响判定）
+                        val cx = basePos.x - ox
+                        val cy = basePos.y - oy
+                        val cz = basePos.z - oz
+                        val t = fx * cx + fy * cy + fz * cz
+                        if (t > 0f) {
+                            val d2 = cx * cx + cy * cy + cz * cz - t * t
+                            val radius = if (gazeActive) GAZE_RADIUS * GAZE_HYSTERESIS else GAZE_RADIUS
+                            hit = d2 <= radius * radius
+                        }
+                    }
+
+                    val nowMs = System.currentTimeMillis()
+                    if (hit) {
+                        if (gazeSinceMs == 0L) gazeSinceMs = nowMs
+                        if (!gazeActive && nowMs - gazeSinceMs >= GAZE_DELAY_MS) {
+                            gazeActive = true
+                            SfxPlayer.startLoop("hover_loop")
+                            android.util.Log.i("Gaze", "active after ${nowMs - gazeSinceMs}ms")
+                        }
+                    } else {
+                        gazeSinceMs = 0L
+                        if (gazeActive) {
+                            gazeActive = false
+                            android.util.Log.i("Gaze", "idle")
+                        }
+                    }
+
+                    // 音量 100ms 线性淡入/淡出（16ms 一帧，约 6 帧）
+                    val target = if (gazeActive) 1f else 0f
+                    val step = 16f / GAZE_FADE_MS
+                    hoverVolume = if (hoverVolume < target) {
+                        minOf(target, hoverVolume + step)
+                    } else {
+                        maxOf(target, hoverVolume - step)
+                    }
+                    SfxPlayer.setLoopVolume(hoverVolume)
+                }
                 // 上下 2cm、左右 8mm、相位错开，形成很慢的 8 字漂浮
                 // 位移只留很小的一点（原来上下 5cm 像电梯，不是泡泡的感觉）
                 val dy = kotlin.math.sin(time * 1.1f) * 0.012f

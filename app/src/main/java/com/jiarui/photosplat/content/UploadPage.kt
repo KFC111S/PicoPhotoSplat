@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.jiarui.photosplat.data.BubbleController
 import com.jiarui.photosplat.data.CutRequest
 import com.jiarui.photosplat.data.CutSession
+import com.jiarui.photosplat.data.ImageToImageRepository
 import com.jiarui.photosplat.data.ModelSelection
 import com.jiarui.photosplat.data.SharpClient
 import com.jiarui.photosplat.data.SplatCatalog
@@ -158,7 +159,8 @@ fun UploadPage() {
             status = "上传中…"
             val jpeg = withContext(Dispatchers.IO) {
                 java.io.ByteArrayOutputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    // 上传用无损 PNG：JPEG 的 8x8 压缩块会在重建后放大成"细节缺失"
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                     out.toByteArray()
                 }
             }
@@ -310,6 +312,10 @@ fun UploadPage() {
 
     fun startEdit() {
         if (editBusy) return
+        if (busy) {
+            status = "已有生成任务在进行中，请稍候"
+            return
+        }
         val text = prompt.trim()
         if (text.isEmpty()) {
             status = "先写一句想要的效果，例如：变成水彩画风格"
@@ -320,81 +326,37 @@ fun UploadPage() {
             status = "先上传照片并生成 3D，或先做一次切割"
             return
         }
+        val usingCut = CutSession.jobId == id && CutSession.previewFile != null
+        val sourceBitmap = (if (usingCut) cutBitmap else null) ?: preview
+        if (sourceBitmap == null) {
+            status = "没有可用的改图底图，请重新选择照片"
+            return
+        }
         editBusy = true
         scope.launch {
-            status = "AI 改图中…"
-            val usingCut = CutSession.jobId == id && CutSession.previewFile != null
-            val baseBytes = withContext(Dispatchers.IO) {
-                val cutPath = CutSession.previewFile
-                if (cutPath != null && usingCut) {
-                    File(cutPath).readBytes()
-                } else {
-                    val bmp = preview
-                    if (bmp != null) {
-                        java.io.ByteArrayOutputStream().use { out ->
-                            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-                            out.toByteArray()
-                        }
-                    } else {
-                        File(context.filesDir, "models/$id.jpg")
-                            .takeIf { it.isFile }?.readBytes()
-                    }
+            status = "云端 AI 改图中…（最多 3 分钟）"
+            var cloudError: String? = null
+            val styled = runCatching {
+                ImageToImageRepository.generateStyle(sourceBitmap, text, removeBg = usingCut) { e ->
+                    cloudError = e.message ?: "云端改图失败"
                 }
-            }
-
-            val edit = withContext(Dispatchers.IO) {
-                SharpClient.edit(id, text, 0.55f, baseBytes, removeBg = usingCut)
-            }
-            val result = edit.getOrElse {
-                status = "改图失败：${it.message}"
+            }.getOrElse {
+                status = "改图失败：${it.message ?: "请检查网络或服务端"}"
                 editBusy = false
                 return@launch
             }
-            status = "改图完成，正在重建新场景…"
-
-            val editDir = File(context.filesDir, "edits").apply { mkdirs() }
-            val editedFile = File(editDir, "${result.id}.jpg")
-            withContext(Dispatchers.IO) { SharpClient.downloadEdited(result.editedUrl, editedFile) }
-            editedBitmap = BitmapFactory.decodeFile(editedFile.absolutePath)
-
-            val wait = withContext(Dispatchers.IO) { SharpClient.waitReady(result.id) { _ -> } }
-            if (wait.isFailure) {
-                status = "重建失败：${wait.exceptionOrNull()?.message}"
-                editBusy = false
-                return@launch
+            editedBitmap = styled
+            if (cloudError != null) {
+                status = "云端改图失败，已用本地滤镜兜底；正在重建新场景…"
+            } else {
+                status = "云端改图完成，正在重建新场景…"
             }
-
-            status = "下载新模型…"
-            val dir = File(context.filesDir, "models").apply { mkdirs() }
-            val dest = File(dir, "${result.id}.ply")
-            val file = withContext(Dispatchers.IO) { SharpClient.download(result.id, dest) }
-                .getOrElse {
-                    status = "下载失败：${it.message}"
-                    editBusy = false
-                    return@launch
-                }
-            withContext(Dispatchers.IO) {
-                runCatching { editedFile.copyTo(File(dir, "${result.id}.jpg"), overwrite = true) }
-            }
-
-            status = "新场景完成：${file.name}（${file.length() / 1024} KB）"
             CutSession.clear()
             cutMode = false
             cutBitmap = null
             cutStatus = ""
             editBusy = false
-            val bundle = Bundle().apply {
-                putString("modelPath", file.absolutePath)
-                putString("modelTitle", "AI 新场景")
-            }
-            ModelSelection.select(bundle)
-            if (!ModelSelection.stageOpen) {
-                navigator.openStage(
-                    SplatCatalog.STAGE_ID,
-                    com.pico.spatial.ui.platform.containers.StageStyle.Mixed,
-                    bundle,
-                )
-            }
+            startFrom(styled, "AI改图")
         }
     }
 

@@ -74,6 +74,32 @@ object SplatCatalog {
 
     fun byId(id: String?): SplatModel? = models.firstOrNull { it.id == id }
 
+    /**
+     * 删除本地生成的模型：主文件（.ply/.spz）、缩略图、切割模型、切割预览图。
+     * 只允许删 id 以 `gen:` 开头的（防误删 assets 里的示例模型）。
+     *
+     * @return 主模型文件是否被删掉
+     */
+    fun deleteGeneratedModel(context: Context, model: SplatModel): Boolean {
+        if (!model.id.startsWith("gen:")) return false
+        return runCatching {
+            val modelsDir = File(context.filesDir, "models")
+            val base = File(model.assetPath).nameWithoutExtension
+            val ply = File(modelsDir, "$base.ply")
+            val spz = File(modelsDir, "$base.spz")
+            val mainDeleted = (if (ply.isFile) ply.delete() else false) or
+                (if (spz.isFile) spz.delete() else false)
+            // 附属文件：删不掉也不影响主流程
+            listOf(
+                File(modelsDir, "$base.jpg"),
+                File(modelsDir, "${base}_cut.ply"),
+                File(context.filesDir, "cuts/$base.png"),
+            ).forEach { file -> if (file.isFile) file.delete() }
+            mainDeleted
+        }.onFailure {
+            android.util.Log.w("PhotoSplat", "delete model ${model.id} failed", it)
+        }.getOrDefault(false)
+    }
     /** 扫描本地已生成的高斯模型（filesDir/models），按时间倒序。 */
     fun generatedModels(context: Context): List<SplatModel> {
         val dir = File(context.filesDir, "models")
